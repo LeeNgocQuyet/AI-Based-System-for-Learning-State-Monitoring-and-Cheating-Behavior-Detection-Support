@@ -1,0 +1,44 @@
+{
+  "split_version": "1.0.0",
+  "policy": "strict_subject_and_clip_disjoint",
+  "description": "Tuyet doi khong dung chung participant_id hoac clip_id giua tap tune_dev va final_test.",
+  "matching_criteria": {
+    "event_iou_threshold": 0.5,
+    "frame_step_ms": 100,
+    "max_onset_latency_ms": 2000
+  },
+  "splits": {
+    "tune_dev": {
+      "purpose": "Threshold tuning and hyperparameter selection (Task T22)",
+      "allow_threshold_tuning": true,
+      "participant_ids": [
+        "P01",
+        "PUBLIC_EYEBLINK8_A",
+        "PUBLIC_TALKINGFACE_A"
+      ],
+      "clip_ids": [
+        "pilot_p01_one_take",
+        "eyeblink8_dev_01",
+        "talkingface_dev_01"
+      ]
+    },
+    "final_test": {
+      "purpose": "Held-out final evaluation report only (NO threshold tuning allowed)",
+      "allow_threshold_tuning": false,
+      "participant_ids": [
+        "P02",
+        "P03",
+        "P04",
+        "PUBLIC_EYEBLINK8_B",
+        "PUBLIC_TALKINGFACE_B"
+      ],
+      "clip_ids": [
+        "pilot_p02_one_take",
+        "pilot_p03_one_take",
+        "pilot_p04_one_take",
+        "eyeblink8_test_01",
+        "talkingface_test_01"
+      ]
+    }
+  }
+}
