@@ -137,25 +137,25 @@ docker stats
 
 | Thuộc tính | Kết quả |
 |---|---|
-| **Máy chạy Backend / OS** | Chưa đo |
-| **CPU / cores** | Chưa đo |
-| **RAM** | Chưa đo |
-| **Python version** | Chưa đo |
-| **PostgreSQL version** | Chưa đo |
-| **Docker version** | Chưa đo |
-| **Uvicorn workers** | 1 (MVP default) |
-| **Concurrent sessions đo** | Chưa đo |
-| **Total requests / error rate** | Chưa đo |
-| **Latency mean** | Chưa đo |
-| **Latency P95** | Chưa đo |
-| **Latency P99** | Chưa đo |
-| **Throughput (req/s)** | Chưa đo |
-| **CPU server (docker stats)** | Chưa đo |
-| **RAM server (docker stats)** | Chưa đo |
+| **Máy chạy Backend / OS** | `Windows-11-10.0.26300-SP0` (Docker Desktop) |
+| **CPU / cores** | `Intel64 Family 6 Model 154 Stepping 4, GenuineIntel` (12 logical cores) |
+| **RAM** | `7.604 GiB` (Docker container limit) |
+| **Python version** | `3.12.10` |
+| **PostgreSQL version** | `16` (`postgres:16-alpine`) |
+| **Docker version** | `29.8.2` |
+| **Uvicorn workers** | `1` (MVP default) |
+| **Concurrent sessions đo** | `10` sessions × `5` rounds (`3` requests/session/round) |
+| **Total requests / error rate** | `150` requests (`150` OK, `0` failed) / `0.0%` |
+| **Latency mean** | `337.506 ms` (median: `325.152 ms`) |
+| **Latency P95** | `633.9 ms` |
+| **Latency P99** | `662.227 ms` (max: `677.841 ms`) |
+| **Throughput (req/s)** | `59.136 req/s` (elapsed `2.537 s`) |
+| **CPU server (docker stats)** | `backend-api-1`: `0.31%` \| `backend-db-1`: `0.04%` |
+| **RAM server (docker stats)** | `backend-api-1`: `71.29 MiB` (`0.92%`) \| `backend-db-1`: `49.82 MiB` (`0.64%`) |
 | **AI FPS** | Đo riêng bởi AI Core |
 
-> [!CAUTION]
-> **Không đánh dấu PASS hiệu năng** trước khi chạy benchmark trên máy đích thực tế và lưu file JSON/CSV kết quả.
+> [!NOTE]
+> Kết quả chi tiết được lưu tại `backend/benchmark-results/backend_benchmark_report.json` và `backend/benchmark-results/backend_benchmark_samples.csv`.
 
 ---
 

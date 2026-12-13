@@ -1,0 +1,37 @@
+{
+  "generated_at": "2026-12-13T18:13:26.022294+00:00",
+  "target": "http://127.0.0.1:8000",
+  "machine": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "python": "3.12.10",
+    "processor": "Intel64 Family 6 Model 154 Stepping 4, GenuineIntel",
+    "logical_cpu_count": 12,
+    "psutil_available": false
+  },
+  "configuration": {
+    "concurrent_sessions": 10,
+    "rounds": 5,
+    "requests_per_session_per_round": 3,
+    "total_requests": 150
+  },
+  "results": {
+    "success": 150,
+    "failed": 0,
+    "error_rate_percent": 0.0,
+    "throughput_req_s": 59.136,
+    "elapsed_seconds": 2.537,
+    "latency_ms": {
+      "mean": 337.506,
+      "median": 325.152,
+      "p95": 633.9,
+      "p99": 662.227,
+      "max": 677.841
+    }
+  },
+  "resource_samples": [],
+  "notes": {
+    "resource_scope": "CPU/RSS là của tiến trình benchmark client, KHÔNG phải server trừ khi chạy trên cùng máy. Dùng 'docker stats --no-stream' để đo resource phía server khi chạy trong container.",
+    "fps_note": "FPS của AI model do AI Core (Quyết) đo riêng: frames_processed / elapsed_time, không phải API latency."
+  },
+  "errors": []
+}
