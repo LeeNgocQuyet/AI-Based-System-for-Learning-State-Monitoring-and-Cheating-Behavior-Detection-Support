@@ -19,6 +19,14 @@ def _resolve_jwt_secret() -> str:
     return raw
 
 
+DEFAULT_CORS_ORIGINS = (
+    "http://localhost:3000,http://127.0.0.1:3000,"
+    "http://localhost:5173,http://127.0.0.1:5173,"
+    "http://localhost:8080,http://127.0.0.1:8080,"
+    "http://localhost:5500,http://127.0.0.1:5500"
+)
+
+
 @dataclass(frozen=True)
 class Settings:
     app_name: str = os.getenv("APP_NAME", "Group 3 Learning Monitoring API")
@@ -32,8 +40,9 @@ class Settings:
     service_token_minutes: int = int(os.getenv("SERVICE_TOKEN_MINUTES", "60"))
     alert_cooldown_seconds: int = int(os.getenv("ALERT_COOLDOWN_SECONDS", "15"))
     enable_phone_detection: bool = os.getenv("ENABLE_PHONE_DETECTION", "false").lower() == "true"
+    auto_grant_demo_instructors: bool = os.getenv("AUTO_GRANT_DEMO_INSTRUCTORS", "false").lower() == "true"
     cors_origins: tuple[str, ...] = tuple(
-        origin.strip() for origin in os.getenv("CORS_ORIGINS", "http://localhost:3000,http://localhost:5173").split(",") if origin.strip()
+        origin.strip() for origin in os.getenv("CORS_ORIGINS", DEFAULT_CORS_ORIGINS).split(",") if origin.strip()
     )
 
 

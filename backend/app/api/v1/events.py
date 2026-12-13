@@ -12,7 +12,11 @@ from app.core.security import ServicePrincipal
 from app.db.session import get_db
 from app.models import Event, LearningSession, User
 from app.models.enums import EventSource, EventType, Severity
-from app.schemas.contract_adapter import DraftEventPayload, adapt_draft_event_to_v1
+from app.schemas.contract_adapter import (
+    DraftEventPayload,
+    adapt_draft_event_to_v1,
+    is_draft_event_applicable,
+)
 from app.schemas.event import EventIngest, EventListOut, EventOut, EventResponse, EventReviewUpdate
 from app.services.alert_service import publish_event
 from app.services.event_service import ingest_event, list_session_events, review_event
@@ -72,7 +76,10 @@ async def post_event(
     "/draft",
     response_model=EventResponse,
     status_code=status.HTTP_201_CREATED,
-    responses={200: {"model": EventResponse, "description": "Exact idempotent retry; existing event returned"}},
+    responses={
+        200: {"model": EventResponse, "description": "Exact idempotent retry; existing event returned"},
+        204: {"description": "Inapplicable draft rule skipped when ignore_inapplicable=true"},
+    },
     summary="Ingest one 0.1.0-draft event from event-engine via v1 adapter",
 )
 async def post_draft_event(
@@ -81,10 +88,19 @@ async def post_draft_event(
     response: Response,
     principal: Annotated[User | ServicePrincipal, Depends(get_principal)],
     db: Annotated[Session, Depends(get_db)],
+    ignore_inapplicable: bool = Query(
+        default=False,
+        description="Return 204 No Content instead of 422 when a draft rule does not apply to this session_type",
+    ),
 ):
     session = db.get(LearningSession, session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
+
+    if ignore_inapplicable and not is_draft_event_applicable(
+        payload.event_type, payload.source, session.session_type
+    ):
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     adapted = adapt_draft_event_to_v1(payload, session_id=session_id, session_type=session.session_type)
     entity, duplicate = ingest_event(db, session_id, adapted, principal)

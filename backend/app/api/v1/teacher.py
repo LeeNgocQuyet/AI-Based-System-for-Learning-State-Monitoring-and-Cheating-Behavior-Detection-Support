@@ -31,12 +31,26 @@ def get_teacher_sessions(
     if from_dt and to_dt and from_dt >= to_dt:
         raise HTTPException(status_code=422, detail="from must be earlier than to")
     rows, total = list_instructor_sessions(db, instructor, session_type, status_filter, from_dt, to_dt, page, page_size)
+    counts_by_session: dict = {}
+    if rows:
+        session_ids = [session.session_id for session, _ in rows]
+        grouped = db.execute(
+            select(
+                Event.session_id,
+                func.count(Event.event_id),
+                func.count(Event.event_id).filter(Event.severity == Severity.HIGH),
+            )
+            .where(Event.session_id.in_(session_ids))
+            .group_by(Event.session_id)
+        ).all()
+        counts_by_session = {
+            sid: (int(total_ev or 0), int(high_ev or 0))
+            for sid, total_ev, high_ev in grouped
+        }
+
     data = []
     for session, learner in rows:
-        counts = db.execute(
-            select(func.count(Event.event_id), func.count(Event.event_id).filter(Event.severity == Severity.HIGH))
-            .where(Event.session_id == session.session_id)
-        ).one()
+        event_count, high_count = counts_by_session.get(session.session_id, (0, 0))
         data.append(TeacherSessionOut(
             session_id=session.session_id,
             session_type=session.session_type.value,
@@ -46,7 +60,7 @@ def get_teacher_sessions(
             duration_ms=session_duration_ms(session),
             learner_id=learner.user_id,
             learner_display_name=learner.full_name,
-            event_count=int(counts[0] or 0),
-            high_severity_count=int(counts[1] or 0),
+            event_count=event_count,
+            high_severity_count=high_count,
         ))
     return {"data": data, "page": page, "page_size": page_size, "total": total}

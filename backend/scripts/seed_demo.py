@@ -12,8 +12,10 @@ if str(ROOT) not in sys.path:
 
 from sqlalchemy import select
 
+from app.core.config import settings
 from app.core.security import hash_password
-from app.db.session import SessionLocal
+from app.db.base import Base
+from app.db.session import SessionLocal, engine
 from app.models import Event, InstructorSessionAccess, LearningSession, User
 from app.models.enums import (
     AccountStatus, EventSource, EventType, SessionStatus, SessionType, Severity, UserRole,
@@ -69,6 +71,9 @@ def stable_uuid(value: str) -> uuid.UUID:
 
 
 def main() -> None:
+    if settings.database_url.startswith("sqlite"):
+        Base.metadata.create_all(bind=engine)
+
     learner1_email = required_or_default("DEMO_LEARNER1_EMAIL", "learner.one@example.edu").lower()
     learner2_email = required_or_default("DEMO_LEARNER2_EMAIL", "learner.two@example.edu").lower()
     instructor_email = required_or_default("DEMO_INSTRUCTOR_EMAIL", "instructor.demo@example.edu").lower()

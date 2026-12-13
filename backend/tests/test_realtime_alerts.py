@@ -177,3 +177,33 @@ def test_instructor_role_cannot_use_learner_session_channel(test_context):
             f"/api/v1/ws/sessions/{session_id}?token={ctx['instructor_token']}"
         ):
             pass
+
+
+def test_websocket_releases_db_session_before_receive_loop(test_context):
+    from app.db.session import get_db
+    from app.main import app
+
+    ctx = test_context
+    session_id = create_learning_session(ctx)
+    closed_before_loop = False
+    original_override = app.dependency_overrides[get_db]
+
+    def tracked_get_db():
+        nonlocal closed_before_loop
+        try:
+            yield ctx["db"]
+        finally:
+            closed_before_loop = True
+
+    app.dependency_overrides[get_db] = tracked_get_db
+    try:
+        with ctx["client"].websocket_connect(
+            f"/api/v1/ws/sessions/{session_id}?token={ctx['learner_a_token']}"
+        ) as websocket:
+            ready = websocket.receive_json()
+            assert ready["type"] == "connection.ready"
+            assert closed_before_loop is True
+            websocket.send_text("ping")
+            assert websocket.receive_json() == {"type": "pong"}
+    finally:
+        app.dependency_overrides[get_db] = original_override

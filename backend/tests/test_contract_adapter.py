@@ -135,3 +135,31 @@ class TestDraftContractAdapter:
             headers={"Authorization": f"Bearer {test_context['ai_learning_token']}"},
         )
         assert res.status_code == 400
+
+    def test_draft_inapplicable_rule_returns_422_or_204_when_ignored(self, test_context):
+        client = test_context["client"]
+        s_res = client.post(
+            "/api/v1/sessions",
+            json={"session_type": "LEARNING"},
+            headers={"Authorization": f"Bearer {test_context['learner_a_token']}"},
+        )
+        session_id = s_res.json()["data"]["session_id"]
+        multi_payload = _draft_payload(
+            session_id=session_id,
+            event_id="evt-multi-in-learning",
+            event_type="MULTIPLE_FACES",
+        )
+
+        res_strict = client.post(
+            f"/api/v1/sessions/{session_id}/events/draft",
+            json=multi_payload,
+            headers={"Authorization": f"Bearer {test_context['ai_learning_token']}"},
+        )
+        assert res_strict.status_code == 422
+
+        res_ignored = client.post(
+            f"/api/v1/sessions/{session_id}/events/draft?ignore_inapplicable=true",
+            json=multi_payload,
+            headers={"Authorization": f"Bearer {test_context['ai_learning_token']}"},
+        )
+        assert res_ignored.status_code == 204
