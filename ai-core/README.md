@@ -1,23 +1,80 @@
-# ai-core
+# AI Core 2.0.0
 
-**Phụ trách:** Quyết. **WBS hiện có:** T03, T07, T08, T15, T21, T29.
+**Phụ trách:** Quyết. **WBS hiện có:** T03, T07, T08, T15, T19, T21, T22, T29.
 
-## Phạm vi và trách nhiệm
+AI Core đọc webcam hoặc video cục bộ, dùng MediaPipe Face Landmarker pretrained để xuất tín hiệu mắt, miệng, hướng đầu và số mặt. Event Engine dùng các phép đo này để áp dụng luật theo thời gian.
 
-MediaPipe/OpenCV và mô hình pretrained; trích xuất đặc trưng mắt, miệng, khuôn mặt, hướng đầu; ghi điều kiện benchmark.
+## Cài đặt và chạy demo
 
-## Đầu vào
+Chạy từ thư mục gốc repository hoặc thư mục vừa giải nén gói demo. Môi trường đã kiểm chứng là Windows với Python 3.14.7. [Dependencies đã ghim phiên bản](requirements-t03.txt)
 
-Webcam hoặc video được phép sử dụng; cấu hình extraction sẽ được chốt.
+```powershell
+py -3.14 -m venv .venv
+$p = ".\.venv\Scripts\python.exe"
+& $p -m pip install -r ai-core/requirements-t03.txt
+& $p ai-core/raw_signals.py --version
 
-## Đầu ra
+$work = "ai-core/results/demo"
+New-Item -ItemType Directory -Force $work | Out-Null
+$model = "$work/face_landmarker.task"
+curl.exe -fL https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task -o $model
+Get-FileHash $model -Algorithm SHA256
+```
 
-Raw signals theo `shared/schemas/raw-signals.schema.json`, có thời gian, số thứ tự và tình trạng tín hiệu.
+Đối chiếu SHA-256 của model với `64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff`. Dùng một thư mục đầu ra mới cho mỗi lượt chạy.
 
-## Phát triển ban đầu
+```powershell
+& $p ai-core/raw_signals.py --video "duong-dan/video.mp4" --model $model --output "$work/video" --blendshapes
+& $p ai-core/raw_signals.py --camera 0 --model $model --output "$work/webcam"
+```
 
-T03 có PoC MediaPipe Face Landmarker chạy cục bộ bằng OpenCV. Xem [khảo sát, cách chạy và benchmark T03](t03-report.md).
+Video chạy đến hết file. Nhấn **Ctrl+C** để dừng webcam sau thao tác đọc hoặc phân tích đang chạy. Dùng `--max-frames 120` để thử một lượt hữu hạn. Có thể gắn mã phiên/nguồn cụ thể qua `--session-id` và `--source-id`, hoặc bật `--stdout` để phát trực tiếp từng bản ghi JSONL ra luồng chuẩn.
 
-T15 đóng gói các phép đo T07 và T08 thành [AI Core v1 và hướng dẫn start/stop](raw-signals.md). Module xuất JSONL theo [contract nháp](../shared/schemas/README.md). Xem [mẫu đầu ra](../shared/examples/raw-signals.sample.jsonl). Ngưỡng tạo event thuộc Event Engine.
+Gói ZIP có clip đen tổng hợp và log đầu ra đã chạy sẵn. Sau khi tải model, chạy lệnh dưới đây từ thư mục giải nén để tái tạo phép thử.
 
-T21 bổ sung [AI Core v2, phục hồi thiếu sáng và log điều kiện khó](raw-signals.md#t21--kiểm-tra-điều-kiện-khó).
+```powershell
+& $p ai-core/raw_signals.py --video demo/blank.avi --model $model --output "$work/blank" --synthetic --blendshapes
+```
+
+Clip có 30 frame. Mỗi frame dự kiến cho `face_count=0`, `quality=degraded` và các phép đo theo mặt bằng `null`. Đối chiếu với `demo/blank-output/` và `demo/benchmark.json` trong ZIP. Để trình diễn có mặt, dùng webcam hoặc dựng clip có mặt, frame trống và ảnh xoay. [Hướng dẫn dựng clip T03](t03-report.md#chạy-lại-từ-thư-mục-gốc)
+
+## Tích hợp hệ thống và đóng gói (T19 · T22 · T29)
+
+- **Cầu nối trực tiếp sang Event Engine & Backend (`T19`):** `live_bridge.py` truyền từng bản ghi từ AI Core sang `RulesEngineV1`, ánh xạ sự kiện `0.1.0-draft` sang contract `EventIngest 1.0.0` (`AI_LEARNING` hoặc `AI_EXAM`) và gửi tới `POST /api/v1/sessions/{session_id}/events` (hỗ trợ `--dry-run` khi thử cục bộ và `--inner-lip-mar-preset` khớp thang đo môi trong).
+
+```powershell
+& $p ai-core/live_bridge.py --camera 0 --max-frames 150 --model $model --session-id "550e8400-e29b-41d4-a716-446655440000" --session-type LEARNING --inner-lip-mar-preset --dry-run --backend-events-out "$work/backend-events.jsonl"
+```
+
+- **Trích xuất hàng loạt cho bộ chấm đánh giá (`T22`):** `extract_t22_signals.py` xuất `<signals_dir>/<clip_id>.jsonl` kèm `extraction-manifest.json` khớp trực tiếp với `event-engine/evaluate_t22_report.py`.
+
+```powershell
+& $p ai-core/extract_t22_signals.py --clip "pilot_p01_one_take=duong-dan/p01.mp4" --model $model --signals-dir data/ai-signals --recover-low-light --overwrite
+```
+
+- **Đóng gói và kiểm chứng gói bàn giao (`T29`):** `package_demo.py` tự dựng `demo/blank.avi`, chạy kiểm tra JSON Schema Draft 2020-12, ghi `demo/benchmark.json` và tạo `ai-core-2.0.0-demo.zip`.
+
+```powershell
+& $p ai-core/package_demo.py --model $model --work-dir ai-core/results/t29-package --overwrite
+```
+
+## Đọc kết quả
+
+| Tệp | Nội dung |
+| --- | --- |
+| `raw-signals.jsonl` | Một bản ghi cho mỗi frame xử lý hoặc lần đọc webcam thất bại. Dùng `sequence` và `offset_ms` để đối chiếu. |
+| `failure-cases.jsonl` | Frame thiếu phép đo, lần thử phục hồi thiếu sáng và khoảng nhảy thời gian lớn. |
+| `blendshapes.csv` | Điểm blink trái, blink phải và jaw open khi bật `--blendshapes`. |
+
+[Schema raw signals](../shared/schemas/raw-signals.schema.json) · [Mẫu JSONL tổng hợp](../shared/examples/raw-signals.sample.jsonl) · [Phương pháp và giới hạn](method.md) · [Benchmark và cách tái tạo](raw-signals.md)
+
+## Xử lý lỗi thường gặp
+
+| Triệu chứng | Cách kiểm tra |
+| --- | --- |
+| Thiếu `mediapipe` hoặc `cv2` | Kiểm tra Python đang chạy thuộc `.venv` và cài lại từ tệp requirements. |
+| Model hoặc video không mở được | Kiểm tra đường dẫn, SHA-256 của model và quyền đọc. Thử video MP4/AVI đọc được bằng OpenCV. |
+| Camera không mở được | Kiểm tra quyền camera, đóng ứng dụng đang giữ camera và thử đúng index. |
+| Webcam báo lỗi đọc liên tiếp | Xem các dòng `unavailable` trong log, kiểm tra kết nối camera rồi chạy lại với thư mục đầu ra mới. |
+| Pose hoặc EAR/MAR là `null` | Kiểm tra `face_count` và log chẩn đoán. Thử đưa mặt vào giữa ảnh, tăng ánh sáng hoặc bật `--recover-low-light`. |
+| Báo thư mục đầu ra đã tồn tại | Chọn đường dẫn mới cho `--output`. |

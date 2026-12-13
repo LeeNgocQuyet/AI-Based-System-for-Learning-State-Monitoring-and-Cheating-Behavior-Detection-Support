@@ -8,6 +8,7 @@ import json
 import math
 from pathlib import Path
 import signal
+import sys
 from threading import Event
 from time import perf_counter
 from uuid import uuid4
@@ -73,14 +74,17 @@ def measure(result, width, height, detections=None):
     return measurements, quality, True
 
 
-def parse_args():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", action="version", version="AI Core 2.0.0")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--video", type=Path)
     source.add_argument("--camera", type=int)
     parser.add_argument("--model", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True, help="New output directory")
+    parser.add_argument("--output", type=Path, help="New output directory (required unless --stdout is set)")
+    parser.add_argument("--session-id", help="Session or clip identifier (defaults to a random hex UUID)")
+    parser.add_argument("--source-id", help="Source identifier (defaults to 'webcam' or 'video')")
+    parser.add_argument("--stdout", action="store_true", help="Stream each raw-signal JSON record to stdout")
     parser.add_argument("--max-frames", type=int)
     parser.add_argument("--max-faces", type=int, default=2)
     parser.add_argument("--yunet-model", type=Path, help="Optional YuNet ONNX for face count")
@@ -89,7 +93,19 @@ def parse_args():
                         help="Retry dark frames with no detected landmarks")
     parser.add_argument("--synthetic", action="store_true", help="Mark a constructed fixture")
     parser.add_argument("--video-start-utc", help="Original video start as ISO 8601 UTC, ending in Z")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.output is None and not args.stdout:
+        parser.error("--output is required unless --stdout is set")
+    if args.blendshapes and args.output is None:
+        parser.error("--blendshapes requires --output")
+    if args.session_id is not None:
+        args.session_id = args.session_id.strip()
+        if not args.session_id:
+            parser.error("--session-id must be non-empty")
+    if args.source_id is not None:
+        args.source_id = args.source_id.strip()
+        if not args.source_id:
+            parser.error("--source-id must be non-empty")
     if args.max_faces < 2:
         parser.error("--max-faces must be at least 2")
     if args.max_frames is not None and args.max_frames <= 0:
@@ -108,7 +124,7 @@ def parse_args():
     return args
 
 
-def run(args, stop):
+def run(args, stop, on_record=None):
     is_camera = args.camera is not None
     options = mp.tasks.vision.FaceLandmarkerOptions(
         base_options=mp.tasks.BaseOptions(model_asset_path=str(args.model)),
@@ -128,22 +144,29 @@ def run(args, stop):
             detector = cv2.FaceDetectorYN.create(
                 str(args.yunet_model), "", (320, 320), 0.85, 0.3, 5000
             )
-        args.output.mkdir(parents=True, exist_ok=False)
+        if args.output is not None:
+            args.output.mkdir(parents=True, exist_ok=False)
         with ExitStack() as stack:
             landmarker = stack.enter_context(mp.tasks.vision.FaceLandmarker.create_from_options(options))
-            output = stack.enter_context((args.output / "raw-signals.jsonl").open("x", encoding="utf-8"))
+            output = None
+            if args.output is not None:
+                output = stack.enter_context((args.output / "raw-signals.jsonl").open("x", encoding="utf-8"))
             recovery = None
             if args.recover_low_light:
                 options.running_mode = mp.tasks.vision.RunningMode.IMAGE
                 recovery = stack.enter_context(mp.tasks.vision.FaceLandmarker.create_from_options(options))
-            extract(args, capture, landmarker, output, fps, is_camera, detector, stop, recovery)
+            return extract(
+                args, capture, landmarker, output, fps, is_camera, detector, stop, recovery, on_record
+            )
     finally:
         capture.release()
 
 
-def extract(args, capture, landmarker, output, fps, is_camera, detector, stop, recovery=None):
+def extract(args, capture, landmarker, output, fps, is_camera, detector, stop, recovery=None, on_record=None):
     source = "webcam" if is_camera else "video"
-    session_id = uuid4().hex
+    session_id = getattr(args, "session_id", None) or uuid4().hex
+    source_id = getattr(args, "source_id", None) or source
+    stream_stdout = bool(getattr(args, "stdout", False))
     origin = perf_counter()
     start_utc = args.video_start_utc or datetime.now(timezone.utc)
     last_ms = -1
@@ -151,9 +174,11 @@ def extract(args, capture, landmarker, output, fps, is_camera, detector, stop, r
     failures = 0
     expected_frames = capture.get(cv2.CAP_PROP_FRAME_COUNT) if not is_camera else None
     with ExitStack() as stack:
-        failure_log = stack.enter_context((args.output / "failure-cases.jsonl").open("x", encoding="utf-8"))
+        failure_log = None
+        if args.output is not None:
+            failure_log = stack.enter_context((args.output / "failure-cases.jsonl").open("x", encoding="utf-8"))
         diagnostic = None
-        if args.blendshapes:
+        if args.blendshapes and args.output is not None:
             file = stack.enter_context((args.output / "blendshapes.csv").open(
                 "x", newline="", encoding="utf-8"
             ))
@@ -181,26 +206,40 @@ def extract(args, capture, landmarker, output, fps, is_camera, detector, stop, r
                 failures += 1
                 measurements, quality = EMPTY_MEASUREMENTS, "unavailable"
             timestamp = start_utc + timedelta(milliseconds=last_ms)
-            output.write(json.dumps({
+            record = {
                 "schema_version": "0.1.0-draft",
                 "schema_status": "DRAFT",
-                "is_synthetic": args.synthetic,
+                "is_synthetic": bool(getattr(args, "synthetic", False)),
                 "session_id": session_id,
-                "source_id": source,
+                "source_id": source_id,
                 "source": source,
                 "sequence": sequence,
                 "offset_ms": last_ms,
                 "timestamp": timestamp.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
                 "quality": quality,
                 "measurements": measurements,
-            }, allow_nan=False) + "\n")
-            if quality != "ok" or retry or (fps and gap is not None and gap > 2000 / fps):
+            }
+            serialized = json.dumps(record, allow_nan=False)
+            if output is not None:
+                output.write(serialized + "\n")
+                if is_camera:
+                    output.flush()
+            if stream_stdout:
+                sys.stdout.write(serialized + "\n")
+                sys.stdout.flush()
+            if on_record is not None:
+                on_record(record)
+            if failure_log is not None and (
+                quality != "ok" or retry or (fps and gap is not None and gap > 2000 / fps)
+            ):
                 failure_log.write(json.dumps({
                     "sequence": sequence, "offset_ms": last_ms, "clock": clock,
                     "gap_ms": gap, "quality": quality, "face_count": measurements["face_count"],
                     "low_light_retry": retry,
                     "missing_measurements": [key for key, value in measurements.items() if value is None],
                 }, allow_nan=False) + "\n")
+                if is_camera:
+                    failure_log.flush()
             if diagnostic is not None:
                 diagnostic.writerow((sequence, last_ms, *(scores.get(name) for name in BLENDSHAPES)))
             sequence += 1
@@ -210,7 +249,10 @@ def extract(args, capture, landmarker, output, fps, is_camera, detector, stop, r
                 stop.wait(0.05)
     if not sequence and not stop.is_set():
         raise ValueError("No decodable frames in the input")
-    print(f"Wrote {sequence} raw signal records to {args.output}")
+    if args.output is not None:
+        log_stream = sys.stderr if stream_stdout else sys.stdout
+        print(f"Wrote {sequence} raw signal records to {args.output}", file=log_stream)
+    return sequence
 
 
 def analyze_frame(frame, offset_ms, landmarker, detector, recovery=None):
@@ -231,7 +273,7 @@ def analyze_frame(frame, offset_ms, landmarker, detector, recovery=None):
     height, width = frame.shape[:2]
     detections = None
     if detector is not None:
-        if detector.getInputSize() != (width, height):
+        if tuple(detector.getInputSize()) != (width, height):
             detector.setInputSize((width, height))
         _, faces = detector.detect(frame)
         detections = faces if faces is not None else ()
