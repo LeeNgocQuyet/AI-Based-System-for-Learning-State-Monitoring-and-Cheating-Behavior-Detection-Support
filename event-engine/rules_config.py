@@ -17,6 +17,8 @@ class EngineConfig:
     ema_alpha: float = 0.4
     # Thời gian chịu đựng khi mất landmarks thoáng qua (giây)
     landmark_grace_sec: float = 0.5
+    # Phát sự kiện ngay khi đạt onset_sec (dùng cho luồng cảnh báo webcam trực tiếp)
+    emit_on_onset: bool = False
 
     # Ngưỡng vật lý (Hysteresis: ngưỡng vào != ngưỡng thoát để chống nhấp nháy)
     ear_onset_threshold: float = 0.20
@@ -71,3 +73,12 @@ class EngineConfig:
             cooldown_sec=5.0,
         )
     )
+
+    @classmethod
+    def for_live_webcam(cls, inner_lip_mar: bool = True) -> "EngineConfig":
+        """Tạo cấu hình tối ưu cho cảnh báo trực tiếp từ webcam (phát tại onset + khớp thang MAR môi trong)."""
+        cfg = cls(emit_on_onset=True)
+        if inner_lip_mar:
+            cfg.mar_onset_threshold = 0.18
+            cfg.mar_offset_threshold = 0.10
+        return cfg

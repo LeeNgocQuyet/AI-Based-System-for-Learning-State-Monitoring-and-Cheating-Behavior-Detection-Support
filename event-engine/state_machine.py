@@ -76,10 +76,12 @@ class TemporalRuleTracker:
         cfg: TemporalRuleConfig,
         reason_logger: AlertReasonLogger,
         grace_sec: float = 0.5,
+        emit_on_onset: bool = False,
     ):
         self.cfg = cfg
         self.reason_logger = reason_logger
         self.grace_sec = grace_sec
+        self.emit_on_onset = emit_on_onset
         self.state = RuleState.IDLE
 
         self.condition_timer: float = 0.0
@@ -87,6 +89,7 @@ class TemporalRuleTracker:
         self.cooldown_timer: float = 0.0
         self.missing_timer: float = 0.0
         self._cooldown_logged: bool = False
+        self._emitted_in_active: bool = False
 
         self.started_at: Optional[str] = None
         self.start_offset_ms: Optional[int] = None
@@ -105,6 +108,7 @@ class TemporalRuleTracker:
         self.cooldown_timer = 0.0
         self.missing_timer = 0.0
         self._cooldown_logged = False
+        self._emitted_in_active = False
         self.started_at = None
         self.start_offset_ms = None
         self.first_sequence = None
@@ -208,10 +212,12 @@ class TemporalRuleTracker:
             self.missing_timer += dt
             if self.missing_timer > self.grace_sec:
                 if self.state == RuleState.ACTIVE:
-                    event = self._build_event_and_log(
-                        ctx,
-                        f"đóng sự kiện do mất tín hiệu vượt quá {int(self.grace_sec * 1000)}ms",
-                    )
+                    event = None
+                    if not self._emitted_in_active:
+                        event = self._build_event_and_log(
+                            ctx,
+                            f"đóng sự kiện do mất tín hiệu vượt quá {int(self.grace_sec * 1000)}ms",
+                        )
                     self.reset()
                     return event
                 if self.state == RuleState.PENDING:
@@ -267,6 +273,11 @@ class TemporalRuleTracker:
                 self._record_violation_point(ctx, metrics, observation_desc)
                 if self.condition_timer >= self.cfg.onset_sec:
                     self.state = RuleState.ACTIVE
+                    if self.emit_on_onset and not self._emitted_in_active:
+                        self._emitted_in_active = True
+                        return self._build_event_and_log(
+                            ctx, "phát cảnh báo trực tiếp ngay khi chạm ngưỡng kích hoạt"
+                        )
             return None
 
         # 4. Trạng thái PENDING (Chống nhiễu trước khi đủ onset_sec)
@@ -276,6 +287,11 @@ class TemporalRuleTracker:
                 self._record_violation_point(ctx, metrics, observation_desc)
                 if self.condition_timer >= self.cfg.onset_sec:
                     self.state = RuleState.ACTIVE
+                    if self.emit_on_onset and not self._emitted_in_active:
+                        self._emitted_in_active = True
+                        return self._build_event_and_log(
+                            ctx, "phát cảnh báo trực tiếp ngay khi chạm ngưỡng kích hoạt"
+                        )
             else:
                 candidate_ms = int(round(self.condition_timer * 1000))
                 self.reason_logger.log(
@@ -304,14 +320,17 @@ class TemporalRuleTracker:
             elif is_recovered:
                 self.recovery_timer += dt
                 if self.recovery_timer >= self.cfg.offset_sec:
-                    event = self._build_event_and_log(
-                        ctx,
-                        f"tín hiệu trở lại vùng bình thường trong {int(self.cfg.offset_sec * 1000)}ms",
-                    )
+                    event = None
+                    if not self._emitted_in_active:
+                        event = self._build_event_and_log(
+                            ctx,
+                            f"tín hiệu trở lại vùng bình thường trong {int(self.cfg.offset_sec * 1000)}ms",
+                        )
                     self.state = RuleState.COOLDOWN
                     self.cooldown_timer = 0.0
                     self.recovery_timer = 0.0
                     self._cooldown_logged = False
+                    self._emitted_in_active = False
                     self.started_at = None
                     self.start_offset_ms = None
                     self.first_sequence = None
@@ -328,7 +347,7 @@ class TemporalRuleTracker:
 
     def flush(self, ctx: FrameContext) -> Optional[Dict[str, Any]]:
         """Chốt và xuất sự kiện nếu phiên học/video kết thúc khi rule vẫn đang ACTIVE."""
-        if self.state == RuleState.ACTIVE:
+        if self.state == RuleState.ACTIVE and not self._emitted_in_active:
             event = self._build_event_and_log(ctx, "đóng sự kiện khi kết thúc luồng tín hiệu")
             self.reset()
             return event
@@ -369,24 +388,46 @@ class RulesEngineV1:
         self.mar_smoother = EMASmoother(self.cfg.ema_alpha)
         self.yaw_smoother = EMASmoother(self.cfg.ema_alpha)
         self.pitch_smoother = EMASmoother(self.cfg.ema_alpha)
+        self._missing_single_face_sec: float = 0.0
 
         self.trackers: Dict[str, TemporalRuleTracker] = {
             "eyes_closed": TemporalRuleTracker(
-                self.cfg.eyes_closed, self.reason_logger, self.cfg.landmark_grace_sec
+                self.cfg.eyes_closed,
+                self.reason_logger,
+                self.cfg.landmark_grace_sec,
+                self.cfg.emit_on_onset,
             ),
             "mouth_open": TemporalRuleTracker(
-                self.cfg.mouth_open, self.reason_logger, self.cfg.landmark_grace_sec
+                self.cfg.mouth_open,
+                self.reason_logger,
+                self.cfg.landmark_grace_sec,
+                self.cfg.emit_on_onset,
             ),
             "head_turned": TemporalRuleTracker(
-                self.cfg.head_turned, self.reason_logger, self.cfg.landmark_grace_sec
+                self.cfg.head_turned,
+                self.reason_logger,
+                self.cfg.landmark_grace_sec,
+                self.cfg.emit_on_onset,
             ),
             "face_not_detected": TemporalRuleTracker(
-                self.cfg.face_not_detected, self.reason_logger, self.cfg.landmark_grace_sec
+                self.cfg.face_not_detected,
+                self.reason_logger,
+                self.cfg.landmark_grace_sec,
+                self.cfg.emit_on_onset,
             ),
             "multiple_faces": TemporalRuleTracker(
-                self.cfg.multiple_faces, self.reason_logger, self.cfg.landmark_grace_sec
+                self.cfg.multiple_faces,
+                self.reason_logger,
+                self.cfg.landmark_grace_sec,
+                self.cfg.emit_on_onset,
             ),
         }
+
+    def _reset_smoothers(self) -> None:
+        self.ear_smoother.reset()
+        self.mar_smoother.reset()
+        self.yaw_smoother.reset()
+        self.pitch_smoother.reset()
 
     @staticmethod
     def _compute_avg_ear(left: Optional[float], right: Optional[float]) -> Optional[float]:
@@ -434,6 +475,9 @@ class RulesEngineV1:
 
         # Trường hợp stream unavailable hoặc face_count là null -> xử lý grace period
         if quality == "unavailable" or face_count is None:
+            self._missing_single_face_sec += dt
+            if self._missing_single_face_sec > self.cfg.landmark_grace_sec:
+                self._reset_smoothers()
             for tracker in self.trackers.values():
                 ev = tracker.step(dt, ctx, None, None)
                 if ev:
@@ -465,11 +509,16 @@ class RulesEngineV1:
 
         # 2. Các rule cần landmarks chỉ chạy khi có đúng 1 khuôn mặt
         if face_count != 1:
+            self._missing_single_face_sec += dt
+            if self._missing_single_face_sec > self.cfg.landmark_grace_sec:
+                self._reset_smoothers()
             for key in ("eyes_closed", "mouth_open", "head_turned"):
                 ev = self.trackers[key].step(dt, ctx, None, None)
                 if ev:
                     emitted.append(ev)
             return self._validate_outputs(emitted)
+
+        self._missing_single_face_sec = 0.0
 
         # Trích xuất & làm mượt tín hiệu
         raw_ear = self._compute_avg_ear(

@@ -12,6 +12,7 @@ import json
 import logging
 from typing import Any, Dict, List
 
+from rules_config import EngineConfig
 from state_machine import RulesEngineV1
 
 
@@ -51,12 +52,27 @@ def main() -> None:
         default=None,
         help="Đường dẫn xuất file reason-logs JSONL (tùy chọn)",
     )
+    parser.add_argument(
+        "--emit-on-onset",
+        action="store_true",
+        help="Phát cảnh báo ngay khi đạt ngưỡng onset_sec cho luồng webcam trực tiếp",
+    )
+    parser.add_argument(
+        "--inner-lip-mar",
+        action="store_true",
+        help="Dùng cặp ngưỡng MAR môi trong (0.18 / 0.10) tương thích với ai-core",
+    )
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(message)s")
 
+    cfg = EngineConfig(emit_on_onset=args.emit_on_onset)
+    if args.inner_lip_mar:
+        cfg.mar_onset_threshold = 0.18
+        cfg.mar_offset_threshold = 0.10
+
     signals = load_signal_stream(args.input)
-    engine = RulesEngineV1(validate_schemas=True)
+    engine = RulesEngineV1(config=cfg, validate_schemas=True)
     events = engine.process_stream(signals, flush_at_end=True)
 
     print(f"Processed {len(signals)} raw signal frame(s) -> Emitted {len(events)} schema-valid event(s).")
