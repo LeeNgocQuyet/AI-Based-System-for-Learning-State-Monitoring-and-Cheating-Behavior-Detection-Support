@@ -1,16 +1,19 @@
 /**
- * EduFocus — Page Visibility API & Event Logging
- * Tracks tab visibility changes during sessions.
+ * EduFocus — Page Visibility API, Backend Browser Event Sync & Event Logging
  */
+
+import { sendBrowserEventToBackend, EVENT_LABELS_VI } from './backend-client.js';
 
 const EV_PREFIX = 'edufocus-events-';
 
 /**
  * Initialize visibility tracking for a session.
+ * Emits canonical TAB_HIDDEN events to Backend API when connected.
  * @param {string} sessionId
- * @returns {Function} cleanup - call to stop tracking
+ * @param {Function} [onBrowserSignal]
+ * @returns {Function} cleanup
  */
-export function initVisibilityTracking(sessionId) {
+export function initVisibilityTracking(sessionId, onBrowserSignal = null) {
   if (!sessionId) return () => {};
   let hiddenAt = null;
 
@@ -31,7 +34,7 @@ export function initVisibilityTracking(sessionId) {
         description: 'Trang học tập bị ẩn (chuyển tab hoặc thu nhỏ cửa sổ).'
       });
     } else {
-      const duration = hiddenAt ? Date.now() - hiddenAt : null;
+      const duration = hiddenAt ? Math.max(0, Date.now() - hiddenAt) : null;
       hiddenAt = null;
       appendEvent(sessionId, {
         type: 'tab_visible',
@@ -42,6 +45,13 @@ export function initVisibilityTracking(sessionId) {
           ? `Quay lại trang học tập sau ${(duration / 1000).toFixed(1)} giây.`
           : 'Quay lại trang học tập.'
       });
+      // Sync canonical TAB_HIDDEN with measured duration_ms to Backend
+      sendBrowserEventToBackend(sessionId, 'tab_hidden', duration, {
+        visibility_state: 'hidden_to_visible',
+      }).catch(() => {});
+      if (typeof onBrowserSignal === 'function') {
+        onBrowserSignal('TAB_HIDDEN', duration);
+      }
     }
   }
 
@@ -51,13 +61,32 @@ export function initVisibilityTracking(sessionId) {
   };
 }
 
-function appendEvent(sessionId, event) {
+export function appendEvent(sessionId, event) {
   try {
     const key = EV_PREFIX + sessionId;
     const existing = JSON.parse(sessionStorage.getItem(key) || '[]');
+    if (event.eventId && existing.some(e => e.eventId === event.eventId)) {
+      return;
+    }
     existing.push(event);
     sessionStorage.setItem(key, JSON.stringify(existing));
   } catch (e) { console.warn('appendEvent error', e); }
+}
+
+export function appendBackendEvent(sessionId, backendEv) {
+  if (!sessionId || !backendEv) return;
+  const ts = backendEv.occurred_at ? new Date(backendEv.occurred_at) : new Date();
+  appendEvent(sessionId, {
+    eventId: backendEv.event_id,
+    type: backendEv.event_type,
+    severity: backendEv.severity,
+    timestamp: ts.toISOString(),
+    displayTime: ts.toLocaleTimeString('vi-VN', {
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+    }),
+    label: EVENT_LABELS_VI[backendEv.event_type] || backendEv.event_type,
+    description: backendEv.message || '',
+  });
 }
 
 export function getSessionEvents(sessionId) {

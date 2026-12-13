@@ -7,10 +7,11 @@
  */
 
 import { initRouter, navigate, getCurrentRoute, getParam } from './router.js';
-import { getCurrentUser, logout } from './auth.js';
+import { getCurrentUser, logoutAsync } from './auth.js';
 import { toast } from './ui.js';
-import { getCourse, getSession, seedAttendance, getData as _getData } from './data.js';
+import { getCourse, getSession, createSession, seedAttendance, getData as _getData } from './data.js';
 import { stopCurrentCamera } from './camera.js';
+import { createBackendSession, mapUiSessionToBackendId } from './backend-client.js';
 
 // Pages
 import { renderLogin,          initLogin }          from './pages/login.js';
@@ -36,6 +37,7 @@ function renderPage(route, params = {}) {
   // Cleanup previous page
   if (window.__edufocus_live_cleanup)    { window.__edufocus_live_cleanup();    window.__edufocus_live_cleanup    = null; }
   if (window.__edufocus_prepare_cleanup) { window.__edufocus_prepare_cleanup(); window.__edufocus_prepare_cleanup = null; }
+  if (window.__edufocus_teacher_cleanup) { window.__edufocus_teacher_cleanup(); window.__edufocus_teacher_cleanup = null; }
 
   // Expose DB for template functions
   window.__edufocus_db = _getData();
@@ -104,11 +106,32 @@ function handleClick(e) {
   switch (action) {
     // ---- Auth ----
     case 'logout':
-      logout();
       stopCurrentCamera();
       sessionStorage.removeItem('edufocus-route');
-      navigate('login');
+      logoutAsync().finally(() => navigate('login'));
       break;
+
+    case 'quick-start-session': {
+      const kind = tgt.dataset.sessionKind || 'Phiên học';
+      const title = kind === 'Phiên thi' ? 'Phiên thi trực tuyến & Đánh giá HCI' : 'Phiên tự học có hỗ trợ quan sát';
+      const localSess = createSession('C001', kind, title, kind === 'Phiên thi' ? 60 : 45);
+      const user = getCurrentUser();
+      if (user && user.backendConnected) {
+        createBackendSession(kind)
+          .then(apiSess => {
+            if (apiSess && apiSess.session_id) {
+              mapUiSessionToBackendId(localSess.id, apiSess.session_id);
+            }
+            navigate('student-prepare', { sessionId: localSess.id, courseId: 'C001' });
+          })
+          .catch(() => {
+            navigate('student-prepare', { sessionId: localSess.id, courseId: 'C001' });
+          });
+      } else {
+        navigate('student-prepare', { sessionId: localSess.id, courseId: 'C001' });
+      }
+      break;
+    }
 
     case 'reset-demo':
       import('./data.js').then(({ resetData }) => {

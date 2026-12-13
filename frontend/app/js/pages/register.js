@@ -2,7 +2,7 @@
  * EduFocus — Register Page
  */
 
-import { register } from '../auth.js';
+import { registerAsync } from '../auth.js';
 import { navigate } from '../router.js';
 
 export function renderRegister() {
@@ -50,14 +50,15 @@ export function initRegister() {
   const form = document.getElementById('register-form');
   if (!form) return;
 
-  form.addEventListener('submit', (e) => {
+  form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const name     = document.getElementById('reg-name').value.trim();
-    const email    = document.getElementById('reg-email').value.trim();
-    const password = document.getElementById('reg-pass').value;
-    const confirm  = document.getElementById('reg-confirm').value;
-    const errEl    = document.getElementById('reg-error');
-    const succEl   = document.getElementById('reg-success');
+    const name      = document.getElementById('reg-name').value.trim();
+    const email     = document.getElementById('reg-email').value.trim();
+    const password  = document.getElementById('reg-pass').value;
+    const confirm   = document.getElementById('reg-confirm').value;
+    const errEl     = document.getElementById('reg-error');
+    const succEl    = document.getElementById('reg-success');
+    const submitBtn = form.querySelector('button[type="submit"]');
 
     errEl.classList.add('hidden');
     succEl.classList.add('hidden');
@@ -68,10 +69,13 @@ export function initRegister() {
       return;
     }
 
-    const result = register(name, email, password);
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Đang tạo tài khoản…'; }
+    const result = await registerAsync(name, email, password);
+    if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Tạo tài khoản sinh viên'; }
+
     if (result.success) {
       succEl.classList.remove('hidden');
-      setTimeout(() => navigate('login'), 1800);
+      setTimeout(() => navigate('login'), 1400);
     } else {
       errEl.textContent = result.error || 'Đã xảy ra lỗi, vui lòng thử lại.';
       errEl.classList.remove('hidden');

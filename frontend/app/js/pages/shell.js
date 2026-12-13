@@ -51,6 +51,9 @@ export function renderShell(contentHTML, activeRoute = '') {
     <span class="brand-sub">Cổng học tập</span>
   </div>
   <div class="top-right">
+    <span class="badge ${user.backendConnected ? 'b-green' : 'b-grey'}" title="${user.backendConnected ? 'Đang kết nối Backend FastAPI & WebSocket' : 'Chế độ dữ liệu mô phỏng trên trình duyệt'}">
+      ${user.backendConnected ? '● LIVE API' : 'DEMO LOCAL'}
+    </span>
     <span class="role-tag">${isTeacher ? 'Giảng viên' : 'Sinh viên'}</span>
     <div class="user-chip">
       <div class="avatar">${esc(initials(user.name))}</div>

@@ -2,7 +2,7 @@
  * EduFocus — Login Page
  */
 
-import { login } from '../auth.js';
+import { loginAsync } from '../auth.js';
 import { navigate } from '../router.js';
 import { resetData } from '../data.js';
 
@@ -43,9 +43,13 @@ export function renderLogin() {
       <button class="link-btn" data-route="register">Đăng ký sinh viên</button>
     </div>
     <div class="demo-box">
-      <strong>Tài khoản dùng thử</strong><br>
-      Giảng viên: <b>teacher@demo.test</b> / 12345678<br>
-      Sinh viên: <b>student@demo.test</b> / 12345678<br>
+      <strong>Tài khoản Backend API (seed_demo.py)</strong><br>
+      Giảng viên: <b>instructor.demo@example.edu</b> / DemoInstructorPassword123!<br>
+      Sinh viên: <b>learner.one@example.edu</b> / DemoLearnerPassword123!<br>
+      <div style="margin-top:6px;padding-top:6px;border-top:1px dashed #d5e0d7">
+        <strong>Tài khoản Demo ngoại tuyến</strong><br>
+        GV: <b>teacher@demo.test</b> / 12345678 · SV: <b>student@demo.test</b> / 12345678
+      </div>
       <button type="button" class="link-btn" data-action="reset-demo" style="margin-top:4px">Đặt lại dữ liệu demo</button>
     </div>
     <p class="footer-note">Mẹo: đăng nhập giảng viên, mở một phiên cho lớp; sau đó đăng nhập sinh viên để thấy thông báo lớp đang diễn ra.</p>
@@ -57,14 +61,17 @@ export function initLogin() {
   const form = document.getElementById('login-form');
   if (!form) return;
 
-  form.addEventListener('submit', (e) => {
+  form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const email    = document.getElementById('login-email').value.trim();
-    const password = document.getElementById('login-password').value;
-    const errEl    = document.getElementById('login-error');
+    const email     = document.getElementById('login-email').value.trim();
+    const password  = document.getElementById('login-password').value;
+    const errEl     = document.getElementById('login-error');
+    const submitBtn = form.querySelector('button[type="submit"]');
 
     errEl.classList.add('hidden');
-    const result = login(email, password);
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Đang xác thực…'; }
+    const result = await loginAsync(email, password);
+    if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Đăng nhập'; }
 
     if (result.success) {
       const user = result.user;

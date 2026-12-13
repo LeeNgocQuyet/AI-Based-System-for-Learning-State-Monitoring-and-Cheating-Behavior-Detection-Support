@@ -9,6 +9,7 @@ import { getCurrentUser } from '../auth.js';
 import { esc, badge, btn, toast } from '../ui.js';
 import { navigate, getParam } from '../router.js';
 import { requestCamera, attachToVideo, stopCurrentCamera, CameraError } from '../camera.js';
+import { createBackendSession, mapUiSessionToBackendId, resolveBackendSessionId } from '../backend-client.js';
 
 let _stream     = null;
 let _cameraStatus = 'idle'; // 'idle' | 'requesting' | 'ready' | 'denied' | 'unavailable' | 'unsupported'
@@ -228,10 +229,27 @@ export function initStudentPrepare(params = {}) {
   }
 
   if (joinBtn) {
-    joinBtn.addEventListener('click', () => {
+    joinBtn.addEventListener('click', async () => {
       if (_cameraStatus !== 'ready') {
         toast('Vui lòng bật camera trước khi tham gia phiên.');
         return;
+      }
+      const user = getCurrentUser();
+      const s = getSession(sessionId);
+      if (user && user.backendConnected && !resolveBackendSessionId(sessionId)) {
+        joinBtn.disabled = true;
+        joinBtn.textContent = 'Đang khởi tạo phiên Backend…';
+        try {
+          const created = await createBackendSession(s ? s.type : 'Phiên học');
+          if (created && created.session_id) {
+            mapUiSessionToBackendId(sessionId, created.session_id);
+          }
+        } catch (err) {
+          toast(`Không tạo được phiên trên Backend (${err.message}); tiếp tục ở chế độ cục bộ.`);
+        } finally {
+          joinBtn.disabled = false;
+          joinBtn.textContent = '✓ Tham gia phiên';
+        }
       }
       // Store stream reference for student-live page
       window.__edufocus_camera_stream = _stream;

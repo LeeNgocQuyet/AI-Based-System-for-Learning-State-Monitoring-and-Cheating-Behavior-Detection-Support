@@ -16,17 +16,54 @@ const PUBLIC_ROUTES  = new Set(['login', 'register', 'forgot']);
 let _currentRoute  = 'login';
 let _currentParams = {};
 let _renderFn      = null;  // set by main.js
+let _suppressHash  = false;
+
+function _parseHash() {
+  const raw = (window.location.hash || '').replace(/^#/, '').trim();
+  if (!raw) return null;
+  const [route, query] = raw.split('?');
+  const params = {};
+  if (query) {
+    for (const [k, v] of new URLSearchParams(query).entries()) {
+      params[k] = v;
+    }
+  }
+  return { route, params };
+}
+
+function _updateHash(route, params) {
+  const qs = new URLSearchParams(params || {}).toString();
+  const target = `#${route}${qs ? `?${qs}` : ''}`;
+  if (window.location.hash !== target) {
+    _suppressHash = true;
+    window.location.hash = target;
+    setTimeout(() => { _suppressHash = false; }, 0);
+  }
+}
 
 export function initRouter(renderCallback) {
   _renderFn = renderCallback;
-  // Restore from sessionStorage
-  try {
-    const saved = JSON.parse(sessionStorage.getItem('edufocus-route') || '{}');
-    if (saved.route) {
-      _currentRoute  = saved.route;
-      _currentParams = saved.params || {};
+  const fromHash = _parseHash();
+  if (fromHash && fromHash.route) {
+    _currentRoute = fromHash.route;
+    _currentParams = fromHash.params;
+  } else {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem('edufocus-route') || '{}');
+      if (saved.route) {
+        _currentRoute  = saved.route;
+        _currentParams = saved.params || {};
+      }
+    } catch (e) {}
+  }
+
+  window.addEventListener('hashchange', () => {
+    if (_suppressHash) return;
+    const parsed = _parseHash();
+    if (parsed && parsed.route) {
+      navigate(parsed.route, parsed.params);
     }
-  } catch (e) {}
+  });
 }
 
 export function navigate(route, params = {}) {
@@ -83,6 +120,7 @@ export function getParam(key) {
 }
 
 function _saveRoute() {
+  _updateHash(_currentRoute, _currentParams);
   try {
     sessionStorage.setItem('edufocus-route', JSON.stringify({
       route:  _currentRoute,
