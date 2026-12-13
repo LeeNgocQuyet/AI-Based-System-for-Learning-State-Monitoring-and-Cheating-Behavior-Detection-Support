@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import hashlib
+import secrets
 from typing import Any
 from uuid import UUID
 
@@ -58,3 +60,11 @@ def create_service_token(service_name: str, allowed_sources: set[EventSource | s
 
 def decode_token(token: str) -> dict[str, Any]:
     return jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm], options={"require": ["exp", "iat", "sub", "token_type"]})
+
+
+def generate_refresh_token() -> str:
+    return secrets.token_urlsafe(48)
+
+
+def hash_refresh_token(raw_token: str) -> bytes:
+    return hashlib.sha256(raw_token.encode("utf-8")).digest()

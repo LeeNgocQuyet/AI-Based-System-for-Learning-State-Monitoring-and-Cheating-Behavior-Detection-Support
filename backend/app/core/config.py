@@ -28,6 +28,7 @@ class Settings:
     jwt_secret: str = _resolve_jwt_secret()
     jwt_algorithm: str = os.getenv("JWT_ALGORITHM", "HS256")
     access_token_minutes: int = int(os.getenv("ACCESS_TOKEN_MINUTES", "15"))
+    refresh_token_days: int = int(os.getenv("REFRESH_TOKEN_DAYS", "7"))
     service_token_minutes: int = int(os.getenv("SERVICE_TOKEN_MINUTES", "60"))
     alert_cooldown_seconds: int = int(os.getenv("ALERT_COOLDOWN_SECONDS", "15"))
     enable_phone_detection: bool = os.getenv("ENABLE_PHONE_DETECTION", "false").lower() == "true"

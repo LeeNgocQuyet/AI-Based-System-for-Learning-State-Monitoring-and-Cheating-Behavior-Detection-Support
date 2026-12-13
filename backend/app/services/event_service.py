@@ -204,3 +204,23 @@ def build_session_report(db: Session, session: LearningSession) -> dict:
         "first_event_at": min(event_times) if event_times else None,
         "last_event_at": max(event_times) if event_times else None,
     }
+
+
+def review_event(
+    db: Session,
+    session_id: UUID,
+    event_id: UUID,
+    instructor: User,
+    is_reviewed: bool = True,
+) -> Event:
+    get_accessible_session(db, session_id, instructor)
+    entity = db.scalar(
+        select(Event).where(Event.session_id == session_id, Event.event_id == event_id)
+    )
+    if entity is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
+    entity.is_reviewed = is_reviewed
+    entity.reviewed_at = datetime.now(timezone.utc) if is_reviewed else None
+    db.commit()
+    db.refresh(entity)
+    return entity

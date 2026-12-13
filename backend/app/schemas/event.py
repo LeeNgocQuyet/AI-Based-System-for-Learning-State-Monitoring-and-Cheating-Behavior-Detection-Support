@@ -106,5 +106,11 @@ class EventListOut(BaseModel):
     total: int
 
 
+class EventReviewUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    is_reviewed: bool = True
+
+
 class EventResponse(BaseModel):
     data: EventOut

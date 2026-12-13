@@ -7,14 +7,14 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
-from app.core.dependencies import get_principal
+from app.core.dependencies import get_principal, require_instructor
 from app.core.security import ServicePrincipal
 from app.db.session import get_db
 from app.models import Event, User
 from app.models.enums import EventSource, EventType, Severity
-from app.schemas.event import EventIngest, EventListOut, EventOut, EventResponse
+from app.schemas.event import EventIngest, EventListOut, EventOut, EventResponse, EventReviewUpdate
 from app.services.alert_service import publish_event
-from app.services.event_service import ingest_event, list_session_events
+from app.services.event_service import ingest_event, list_session_events, review_event
 from app.services.session_service import as_utc
 
 router = APIRouter(prefix="/sessions/{session_id}/events", tags=["Events"])
@@ -88,3 +88,19 @@ def get_events(
         from_dt, to_dt, page, page_size,
     )
     return {"data": [to_event_out(item) for item in items], "page": page, "page_size": page_size, "total": total}
+
+
+@router.patch(
+    "/{event_id}/review",
+    response_model=EventResponse,
+    summary="Mark or unmark an event as reviewed (instructor only)",
+)
+def patch_event_review(
+    session_id: UUID,
+    event_id: UUID,
+    payload: EventReviewUpdate,
+    instructor: Annotated[User, Depends(require_instructor)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    entity = review_event(db, session_id, event_id, instructor, is_reviewed=payload.is_reviewed)
+    return {"data": to_event_out(entity)}

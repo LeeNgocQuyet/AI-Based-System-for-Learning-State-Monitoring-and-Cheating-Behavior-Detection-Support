@@ -55,3 +55,9 @@ def require_instructor(principal: Annotated[User | ServicePrincipal, Depends(get
     if not isinstance(principal, User) or principal.role != UserRole.INSTRUCTOR:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Instructor role required")
     return principal
+
+
+def require_user(principal: Annotated[User | ServicePrincipal, Depends(get_principal)]) -> User:
+    if not isinstance(principal, User):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User account required")
+    return principal
