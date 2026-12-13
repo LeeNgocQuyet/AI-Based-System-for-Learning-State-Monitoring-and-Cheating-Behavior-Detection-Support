@@ -4,14 +4,15 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_principal, require_instructor
 from app.core.security import ServicePrincipal
 from app.db.session import get_db
-from app.models import Event, User
+from app.models import Event, LearningSession, User
 from app.models.enums import EventSource, EventType, Severity
+from app.schemas.contract_adapter import DraftEventPayload, adapt_draft_event_to_v1
 from app.schemas.event import EventIngest, EventListOut, EventOut, EventResponse, EventReviewUpdate
 from app.services.alert_service import publish_event
 from app.services.event_service import ingest_event, list_session_events, review_event
@@ -59,6 +60,37 @@ async def post_event(
     else:
         # ingest_event commits to PostgreSQL before publishing to live clients.
         # Cooldown affects alert.triggered only; event.created is never suppressed.
+        await publish_event(
+            db=db,
+            event=entity,
+            event_payload=to_event_out(entity).model_dump(mode="json"),
+        )
+    return {"data": to_event_out(entity)}
+
+
+@router.post(
+    "/draft",
+    response_model=EventResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={200: {"model": EventResponse, "description": "Exact idempotent retry; existing event returned"}},
+    summary="Ingest one 0.1.0-draft event from event-engine via v1 adapter",
+)
+async def post_draft_event(
+    session_id: UUID,
+    payload: DraftEventPayload,
+    response: Response,
+    principal: Annotated[User | ServicePrincipal, Depends(get_principal)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    session = db.get(LearningSession, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    adapted = adapt_draft_event_to_v1(payload, session_id=session_id, session_type=session.session_type)
+    entity, duplicate = ingest_event(db, session_id, adapted, principal)
+    if duplicate:
+        response.status_code = status.HTTP_200_OK
+    else:
         await publish_event(
             db=db,
             event=entity,
