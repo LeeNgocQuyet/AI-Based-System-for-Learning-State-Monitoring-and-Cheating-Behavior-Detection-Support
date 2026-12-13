@@ -12,6 +12,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 from reason_logger import AlertReasonLogger
+from rules_config import EngineConfig
 from run_engine import load_signal_stream
 from state_machine import RulesEngineV1
 
@@ -236,6 +237,49 @@ class TestRulesEngineV1(unittest.TestCase):
         self.assertEqual(len(events), 1)
         cooldown_logs = [e for e in logger.get_suppressed_logs() if e.decision == "SUPPRESSED_COOLDOWN"]
         self.assertGreaterEqual(len(cooldown_logs), 1)
+
+    def test_realtime_emit_on_onset_fires_immediately_without_duplicate_on_close(self):
+        """Ở chế độ emit_on_onset=True, sự kiện phát ngay khi chạm 3.0s mà không đợi người học mở mắt."""
+        cfg = EngineConfig.for_live_webcam(inner_lip_mar=True)
+        engine = RulesEngineV1(config=cfg, validate_schemas=True)
+
+        # Giai đoạn 1: nhắm mắt liên tục từ 0.5s -> 4.0s (vẫn chưa mở mắt!)
+        emitted_during_violation = []
+        for seq in range(45):
+            ms = seq * 100
+            ear = 0.10 if ms >= 500 else 0.30
+            emitted_during_violation.extend(engine.process_raw_signal(make_raw_signal(seq, ms, ear=ear)))
+
+        self.assertEqual(len(emitted_during_violation), 1)
+        self.assertEqual(emitted_during_violation[0]["event_type"], "EYES_CLOSED")
+        self.assertLessEqual(emitted_during_violation[0]["end_offset_ms"], 3800)
+
+        # Giai đoạn 2: tiếp tục nhắm đến 6.0s rồi mở mắt hồi phục đến 9.0s -> không được bắn sự kiện trùng lần 2
+        emitted_on_recovery = []
+        for seq in range(45, 95):
+            ms = seq * 100
+            ear = 0.10 if ms < 6000 else 0.30
+            emitted_on_recovery.extend(engine.process_raw_signal(make_raw_signal(seq, ms, ear=ear)))
+        emitted_on_recovery.extend(engine.flush())
+        self.assertEqual(len(emitted_on_recovery), 0)
+
+    def test_ema_smoothers_reset_after_prolonged_face_loss(self):
+        """Sau khi mất mặt vượt quá landmark_grace_sec, bộ lọc EMA được reset để không kéo lệch frame mới."""
+        engine = RulesEngineV1(validate_schemas=True)
+        # Làm tụt EMA EAR xuống ~0.08 trong 1 giây
+        for seq in range(10):
+            engine.process_raw_signal(make_raw_signal(seq, seq * 100, ear=0.08))
+        self.assertIsNotNone(engine.ear_smoother.value)
+        self.assertLess(engine.ear_smoother.value, 0.12)
+
+        # Mất khuôn mặt 1.0s (> grace 0.5s) -> smoother phải được reset
+        for seq in range(10, 22):
+            engine.process_raw_signal(make_raw_signal(seq, seq * 100, face_count=0, quality="degraded"))
+        self.assertIsNone(engine.ear_smoother.value)
+
+        # Khi mặt xuất hiện lại với mắt mở bình thường (EAR=0.28), giá trị mượt phải là 0.28 ngay lập tức
+        engine.process_raw_signal(make_raw_signal(22, 2200, ear=0.28))
+        self.assertAlmostEqual(engine.ear_smoother.value, 0.28, places=4)
 
 
 if __name__ == "__main__":
