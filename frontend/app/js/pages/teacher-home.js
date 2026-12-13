@@ -5,11 +5,18 @@
 import { renderShell } from './shell.js';
 import { getCourses, getSessions, getActiveSession } from '../data.js';
 import { getCurrentUser } from '../auth.js';
-import { esc, badge, btn, initials, formatDate } from '../ui.js';
+import { esc, badge, btn, initials, formatDate, toast } from '../ui.js';
+import {
+  fetchTeacherSessions,
+  fetchSessionEvents,
+  markEventReviewed,
+  connectTeacherLiveSocket,
+  EVENT_LABELS_VI,
+} from '../backend-client.js';
 
 export function renderTeacherHome() {
   const user     = getCurrentUser();
-  const courses  = getCourses(user.id);
+  const courses  = getCourses(user.backendConnected ? undefined : user.id);
   const sessions = getSessions().sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   const active   = sessions.filter(s => s.status === 'Đang diễn ra');
   const totalSv  = courses.reduce((a, c) => a + c.studentCount, 0);
@@ -33,9 +40,9 @@ export function renderTeacherHome() {
     <div class="hint">Các lớp được phân công cho tài khoản này</div>
   </div>
   <div class="card metric">
-    <div class="value">${active.length}</div>
+    <div class="value" id="teacher-active-count">${active.length}</div>
     <div class="label">Phiên đang diễn ra</div>
-    <div class="hint">Có thể xem điểm danh theo từng lớp</div>
+    <div class="hint">Tự động cập nhật khi kết nối Backend</div>
   </div>
   <div class="card metric">
     <div class="value">${totalSv}</div>
@@ -43,6 +50,25 @@ export function renderTeacherHome() {
     <div class="hint">Một sinh viên có thể học nhiều lớp</div>
   </div>
 </div>
+
+${user.backendConnected ? `
+<div class="card pad" style="margin-bottom:18px;border-left:4px solid var(--primary)">
+  <div class="row between wrap" style="gap:10px;margin-bottom:10px">
+    <div>
+      <div class="eyebrow">GIÁM SÁT THỜI GIAN THỰC (BACKEND REST &amp; WEBSOCKET)</div>
+      <h2 class="section-title">Các phiên được cấp quyền trên máy chủ</h2>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <span id="teacher-ws-badge" class="badge b-blue">Đang nối WS…</span>
+      <button type="button" id="btn-refresh-backend-sessions" class="btn secondary btn-sm">↻ Làm mới</button>
+    </div>
+  </div>
+  <div id="backend-teacher-sessions-wrap">
+    <div style="font-size:13px;color:var(--muted)">Đang tải danh sách phiên từ <code>/api/v1/teacher/sessions</code>…</div>
+  </div>
+  <div id="backend-session-events-drawer" style="margin-top:12px"></div>
+</div>
+` : ''}
 
 <div class="row between wrap" style="margin-bottom:12px">
   <div>
@@ -147,6 +173,144 @@ export function recentSessionsTable(rows) {
 }
 
 export function initTeacherHome() {
-  // Event delegation handled by main.js
+  const user = getCurrentUser();
+  if (!user || !user.backendConnected) return;
+
+  let inspectedSessionId = null;
+
+  async function loadBackendSessions() {
+    const wrap = document.getElementById('backend-teacher-sessions-wrap');
+    if (!wrap) return;
+    try {
+      const rows = await fetchTeacherSessions();
+      if (!rows.length) {
+        wrap.innerHTML = `<div class="notice info"><span>ℹ</span><span>Chưa có phiên nào được gán quyền cho giảng viên này trên Backend.</span></div>`;
+        return;
+      }
+      const activeApiCount = rows.filter(r => r.status === 'ACTIVE').length;
+      const metricEl = document.getElementById('teacher-active-count');
+      if (metricEl && activeApiCount > 0) metricEl.textContent = String(activeApiCount);
+
+      wrap.innerHTML = `
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr>
+              <th>Sinh viên</th><th>Loại phiên</th><th>Trạng thái</th>
+              <th>Bắt đầu</th><th>Tổng sự kiện</th><th>Mức HIGH</th><th></th>
+            </tr></thead>
+            <tbody>
+              ${rows.map(r => `
+                <tr>
+                  <td><strong>${esc(r.learner_display_name)}</strong><div class="student-id">${esc(r.session_id)}</div></td>
+                  <td>${badge(r.session_type === 'EXAM' ? 'Phiên thi' : 'Phiên học', r.session_type === 'EXAM' ? 'b-purple' : 'b-blue')}</td>
+                  <td>${badge(r.status, r.status === 'ACTIVE' ? 'b-green' : r.status === 'PAUSED' ? 'b-amber' : 'b-grey')}</td>
+                  <td>${formatDate(r.started_at)}</td>
+                  <td><strong>${r.event_count}</strong></td>
+                  <td>${r.high_severity_count > 0 ? badge(String(r.high_severity_count), 'b-red') : '0'}</td>
+                  <td><button type="button" class="link-btn btn-inspect-api-session" data-api-session="${esc(r.session_id)}" data-learner="${esc(r.learner_display_name)}">Xem &amp; duyệt sự kiện →</button></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>`;
+
+      wrap.querySelectorAll('.btn-inspect-api-session').forEach(b => {
+        b.addEventListener('click', () => inspectSessionEvents(b.dataset.apiSession, b.dataset.learner));
+      });
+    } catch (err) {
+      wrap.innerHTML = `<div class="notice warn"><span>⚠</span><span>Không tải được danh sách phiên Backend: ${esc(err.message)}</span></div>`;
+    }
+  }
+
+  async function inspectSessionEvents(backendSessionId, learnerName = '') {
+    inspectedSessionId = backendSessionId;
+    const drawer = document.getElementById('backend-session-events-drawer');
+    if (!drawer) return;
+    drawer.innerHTML = `<div style="font-size:12.5px;color:var(--muted)">Đang tải sự kiện phiên <code>${esc(backendSessionId)}</code>…</div>`;
+    try {
+      const events = await fetchSessionEvents(backendSessionId);
+      if (!events.length) {
+        drawer.innerHTML = `<div class="notice info"><span>ℹ</span><span>Phiên <code>${esc(backendSessionId)}</code> hiện chưa ghi nhận sự kiện nào.</span></div>`;
+        return;
+      }
+      drawer.innerHTML = `
+        <div style="border-top:1px solid #e3ebe4;padding-top:12px">
+          <div class="row between wrap" style="margin-bottom:8px">
+            <strong>Chi tiết sự kiện: ${esc(learnerName)} (<code>${esc(backendSessionId)}</code>)</strong>
+            <span class="badge b-grey">${events.length} sự kiện</span>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr>
+                <th>Thời điểm</th><th>Sự kiện quan sát</th><th>Nguồn</th><th>Mức ưu tiên</th><th>Trạng thái duyệt</th><th></th>
+              </tr></thead>
+              <tbody>
+                ${events.map(ev => `
+                  <tr>
+                    <td>${new Date(ev.occurred_at).toLocaleTimeString('vi-VN')}</td>
+                    <td><strong>${esc(EVENT_LABELS_VI[ev.event_type] || ev.event_type)}</strong><div style="font-size:11.5px;color:var(--muted)">${esc(ev.message)}</div></td>
+                    <td><code>${esc(ev.source)}</code></td>
+                    <td>${badge(ev.severity, ev.severity === 'HIGH' ? 'b-red' : ev.severity === 'MEDIUM' ? 'b-amber' : 'b-blue')}</td>
+                    <td>${ev.is_reviewed ? badge('Đã xem xét', 'b-green') : badge('Chưa xem', 'b-amber')}</td>
+                    <td>
+                      <button type="button" class="btn secondary btn-sm btn-toggle-review"
+                              data-ev-id="${esc(ev.event_id)}"
+                              data-next-rev="${ev.is_reviewed ? 'false' : 'true'}">
+                        ${ev.is_reviewed ? 'Bỏ đánh dấu' : '✓ Đánh dấu đã xem'}
+                      </button>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+
+      drawer.querySelectorAll('.btn-toggle-review').forEach(btnEl => {
+        btnEl.addEventListener('click', async () => {
+          const evId = btnEl.dataset.evId;
+          const nextState = btnEl.dataset.nextRev === 'true';
+          btnEl.disabled = true;
+          try {
+            await markEventReviewed(backendSessionId, evId, nextState);
+            toast(nextState ? 'Đã đánh dấu xem xét sự kiện.' : 'Đã hoàn tác trạng thái xem xét.');
+            await inspectSessionEvents(backendSessionId, learnerName);
+          } catch (err) {
+            toast(`Lỗi cập nhật: ${err.message}`);
+            btnEl.disabled = false;
+          }
+        });
+      });
+    } catch (err) {
+      drawer.innerHTML = `<div class="notice warn"><span>⚠</span><span>Không đọc được sự kiện: ${esc(err.message)}</span></div>`;
+    }
+  }
+
+  document.getElementById('btn-refresh-backend-sessions')?.addEventListener('click', loadBackendSessions);
+  loadBackendSessions();
+
+  const wsBadge = document.getElementById('teacher-ws-badge');
+  const disconnectWs = connectTeacherLiveSocket({
+    onReady: () => {
+      if (wsBadge) { wsBadge.textContent = '● WS LIVE'; wsBadge.className = 'badge b-green'; }
+    },
+    onEvent: (ev) => {
+      loadBackendSessions();
+      if (inspectedSessionId && ev && ev.session_id === inspectedSessionId) {
+        inspectSessionEvents(inspectedSessionId);
+      }
+    },
+    onAlert: (ev) => {
+      const label = (ev && (EVENT_LABELS_VI[ev.event_type] || ev.event_type)) || 'Tín hiệu mới';
+      toast(`Tín hiệu cần xem xét: ${label}`);
+    },
+    onClose: () => {
+      if (wsBadge) { wsBadge.textContent = 'WS ngắt'; wsBadge.className = 'badge b-amber'; }
+    },
+  });
+
+  window.__edufocus_teacher_cleanup = () => {
+    disconnectWs();
+  };
 }
 

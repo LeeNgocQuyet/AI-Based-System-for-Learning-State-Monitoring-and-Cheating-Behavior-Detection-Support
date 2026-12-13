@@ -61,27 +61,20 @@ export function startTimer(sessionId, onTick) {
   // Stop any existing timer for this session
   stopTimer(sessionId);
 
-  let state = loadTimerState(sessionId);
-  // Calculate elapsed accounting for time passed since last save
+  const state = loadTimerState(sessionId);
   if (state.running && state.startedAt) {
-    const extra = Math.floor((Date.now() - state.startedAt) / 1000);
-    state.elapsed += extra;
+    state.elapsed += Math.max(0, Math.floor((Date.now() - state.startedAt) / 1000));
   }
+  const baseElapsed = state.elapsed;
+  const runStart = Date.now();
   state.running = true;
-  state.startedAt = Date.now();
+  state.startedAt = runStart;
   saveTimerState(sessionId, state);
 
-  let elapsed = state.elapsed;
-
   const id = setInterval(() => {
-    elapsed++;
-    const st = loadTimerState(sessionId);
-    st.elapsed = elapsed;
-    st.startedAt = Date.now();
-    saveTimerState(sessionId, st);
-
+    const currentElapsed = baseElapsed + Math.max(0, Math.floor((Date.now() - runStart) / 1000));
     if (typeof onTick === 'function') {
-      onTick(elapsed, formatTime(elapsed));
+      onTick(currentElapsed, formatTime(currentElapsed));
     }
   }, 1000);
 
@@ -89,7 +82,7 @@ export function startTimer(sessionId, onTick) {
 
   // Immediately call onTick with current value
   if (typeof onTick === 'function') {
-    onTick(elapsed, formatTime(elapsed));
+    onTick(baseElapsed, formatTime(baseElapsed));
   }
 
   return sessionId;

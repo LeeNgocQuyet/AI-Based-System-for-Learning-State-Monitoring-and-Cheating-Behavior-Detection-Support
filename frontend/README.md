@@ -141,14 +141,17 @@ frontend/app/
 
 ---
 
-## Phát triển thêm
+## Kết nối Backend API, WebSocket & Chế độ HCI A/B (T19 · T23 · T25)
 
-Để tích hợp backend:
-1. Mở `js/data.js` → thay các hàm `getData/saveData` bằng `fetch()` calls
-2. Mở `js/auth.js` → thay `sessionStorage` bằng JWT / cookie từ API
-3. Mở `js/camera.js` → thêm WebRTC signaling để stream camera thật
-4. Mở `js/events.js` → gửi events lên server qua WebSocket thay vì chỉ lưu local
+- **Tự động kết nối Backend (`js/backend-client.js` + `js/api-contract.js`):**
+  - Mặc định gọi tới `http://localhost:8000/api/v1` (có thể ghi đè qua `window.EDUFOCUS_API_BASE_URL`).
+  - Hỗ trợ đăng nhập/đăng ký thật qua `/auth/login`, `/auth/register`, `/auth/refresh` (HttpOnly cookie) và `/auth/logout`; nếu chưa bật Backend, ứng dụng tự động chuyển sang chế độ `DEMO LOCAL`.
+  - Trong phiên trực tiếp (`student-live.js`), trình duyệt tự gửi sự kiện `TAB_HIDDEN` (kèm `duration_ms`) và `CAMERA_LOST` lên `POST /sessions/{id}/events`, đồng thời mở kết nối WebSocket `/ws/sessions/{id}`.
+  - Trên không gian giảng viên (`teacher-home.js`), hệ thống tải danh sách phiên từ `GET /teacher/sessions`, nghe luồng `/ws/teacher/live` và cho phép đánh dấu xem xét sự kiện qua `PATCH /sessions/{id}/events/{event_id}/review`.
+- **So sánh giao diện A/B & Kịch bản Pilot HCI 5 phút (`js/hci-ab.js`):**
+  - Tại màn hình phiên đang diễn ra, có thể chuyển đổi trực tiếp giữa **Bản A (Baseline — popup chặn giữa màn hình + âm báo)** và **Bản B (HCI — thẻ góc phải <= 12 từ, tự thu gọn sau 4s, tách riêng trạng thái kỹ thuật, nút Báo nhận diện nhầm)**.
+  - Tích hợp sẵn bộ phát kịch bản 5 sự kiện cố định (`1×` chuẩn 300 giây hoặc `15×` chạy nhanh 20 giây) kèm 5 câu trắc nghiệm và đồng hồ đo tự động `T1`, `T2`, `T3`, `T4`.
 
 ---
 
-*EduFocus Frontend — Phiên bản demo (Vanilla JS ES Modules, không cần build)*
+*EduFocus Frontend — Vanilla JS ES Modules, không cần build step*

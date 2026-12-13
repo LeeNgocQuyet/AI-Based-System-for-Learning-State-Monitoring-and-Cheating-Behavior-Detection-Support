@@ -3,14 +3,17 @@
  */
 
 import { renderShell } from './shell.js';
-import { getStudentCourses, getActiveSession } from '../data.js';
+import { getStudentCourses, getCourses, getActiveSession } from '../data.js';
 import { getCurrentUser } from '../auth.js';
 import { esc, badge, btn, initials } from '../ui.js';
 import { navigate } from '../router.js';
 
 export function renderStudentHome() {
   const user    = getCurrentUser();
-  const courses = getStudentCourses(user.id);
+  let courses   = getStudentCourses(user.id);
+  if (!courses.length) {
+    courses = getCourses().slice(0, 2);
+  }
 
   // Find any active session in enrolled courses
   const activeSessions = courses
@@ -25,6 +28,10 @@ export function renderStudentHome() {
     <div class="eyebrow">TRANG CHỦ SINH VIÊN</div>
     <h1 class="h1">Chào ${esc(user.name)} 👋</h1>
     <p class="sub">Xem các lớp học phần đang theo học và tham gia phiên nếu có thông báo.</p>
+  </div>
+  <div class="toolbar">
+    <button class="btn secondary" data-action="quick-start-session" data-session-kind="Phiên học">+ Bắt đầu Phiên học</button>
+    <button class="btn primary" data-action="quick-start-session" data-session-kind="Phiên thi">+ Bắt đầu Phiên thi / HCI</button>
   </div>
 </div>
 
