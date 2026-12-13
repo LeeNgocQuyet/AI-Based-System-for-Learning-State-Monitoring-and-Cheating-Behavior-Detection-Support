@@ -162,9 +162,10 @@ cp .env.example .env
 docker compose up --build
 ```
 Hệ thống tự động:
-1. Tạo container PostgreSQL 15 và thực thi `database/schema-v1.sql`.
-2. Chạy `scripts/seed_demo.py` nạp sẵn dữ liệu demo.
-3. Khởi động FastAPI server tại `http://localhost:8000`.
+1. Tạo container PostgreSQL 16.
+2. Chạy `alembic upgrade head` để khởi tạo/nâng cấp schema từ `database/schema-v1.sql`.
+3. Chạy `scripts/seed_demo.py` nạp sẵn dữ liệu demo.
+4. Khởi động FastAPI server tại `http://localhost:8000`.
 
 * **Swagger UI:** `http://localhost:8000/api/v1/docs`
 * **OpenAPI JSON:** `http://localhost:8000/api/v1/openapi.json`
@@ -181,6 +182,9 @@ pip install -r requirements-dev.txt
 
 # Tạo file .env và cấu hình DATABASE_URL
 cp .env.example .env
+
+# Chạy DB migration (với PostgreSQL):
+alembic upgrade head
 
 # Chạy seed dữ liệu demo:
 python scripts/seed_demo.py
