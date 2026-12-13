@@ -83,6 +83,21 @@ def _resolve_event_uuid(raw_event_id: str) -> UUID:
         return uuid5(NAMESPACE_URL, f"group3-draft-event:{raw_event_id}")
 
 
+def is_draft_event_applicable(
+    draft_event_type: DraftEventType,
+    draft_source: DraftEventSource,
+    session_type: SessionType,
+) -> bool:
+    """Check whether a 0.1.0-draft event applies to the target session_type."""
+    if draft_event_type == DraftEventType.TAB_HIDDEN or draft_source == DraftEventSource.BROWSER:
+        return True
+    if draft_event_type in {DraftEventType.EYES_CLOSED, DraftEventType.MOUTH_OPEN}:
+        return session_type == SessionType.LEARNING
+    if draft_event_type == DraftEventType.MULTIPLE_FACES:
+        return session_type == SessionType.EXAM
+    return True
+
+
 def _resolve_v1_source(
     draft_event_type: DraftEventType,
     draft_source: DraftEventSource,
@@ -91,8 +106,18 @@ def _resolve_v1_source(
     if draft_event_type == DraftEventType.TAB_HIDDEN or draft_source == DraftEventSource.BROWSER:
         return EventSourceValue.BROWSER
     if draft_event_type in {DraftEventType.EYES_CLOSED, DraftEventType.MOUTH_OPEN}:
+        if session_type != SessionType.LEARNING:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Draft event {draft_event_type.value} is only applicable to LEARNING sessions",
+            )
         return EventSourceValue.AI_LEARNING
     if draft_event_type == DraftEventType.MULTIPLE_FACES:
+        if session_type != SessionType.EXAM:
+            raise HTTPException(
+                status_code=422,
+                detail="Draft event MULTIPLE_FACES is only applicable to EXAM sessions",
+            )
         return EventSourceValue.AI_EXAM
     # HEAD_TURNED and FACE_NOT_DETECTED are valid in both LEARNING and EXAM.
     return EventSourceValue.AI_EXAM if session_type == SessionType.EXAM else EventSourceValue.AI_LEARNING

@@ -7,9 +7,10 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.security import ServicePrincipal
 from app.models import InstructorSessionAccess, LearningSession, User
-from app.models.enums import SessionStatus, SessionType, UserRole
+from app.models.enums import AccountStatus, SessionStatus, SessionType, UserRole
 
 
 def utc_now() -> datetime:
@@ -46,6 +47,21 @@ def create_session(db: Session, learner: User, session_type: SessionType) -> Lea
         accumulated_active_ms=0,
     )
     db.add(entity)
+    db.flush()
+    if settings.auto_grant_demo_instructors:
+        instructor_ids = db.scalars(
+            select(User.user_id).where(
+                User.role == UserRole.INSTRUCTOR,
+                User.status == AccountStatus.ACTIVE,
+            )
+        ).all()
+        for instructor_id in instructor_ids:
+            db.add(
+                InstructorSessionAccess(
+                    instructor_id=instructor_id,
+                    session_id=entity.session_id,
+                )
+            )
     db.commit()
     db.refresh(entity)
     return entity
