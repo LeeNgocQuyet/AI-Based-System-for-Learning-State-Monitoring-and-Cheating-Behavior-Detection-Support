@@ -29,10 +29,6 @@ export function renderStudentHome() {
     <h1 class="h1">Chào ${esc(user.name)} 👋</h1>
     <p class="sub">Xem các lớp học phần đang theo học và tham gia phiên nếu có thông báo.</p>
   </div>
-  <div class="toolbar">
-    <button class="btn secondary" data-action="quick-start-session" data-session-kind="Phiên học">+ Bắt đầu Phiên học</button>
-    <button class="btn primary" data-action="quick-start-session" data-session-kind="Phiên thi">+ Bắt đầu Phiên thi / HCI</button>
-  </div>
 </div>
 
 <!-- Active sessions banner -->
