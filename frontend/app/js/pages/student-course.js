@@ -3,10 +3,9 @@
  */
 
 import { renderShell } from './shell.js';
-import { getCourse, getSessions, getActiveSession, subscribeDataSync, upsertSyncedClassSessions } from '../data.js';
+import { getCourse, getSessions, getActiveSession } from '../data.js';
 import { esc, badge, btn, formatDate } from '../ui.js';
 import { navigate, getParam } from '../router.js';
-import { fetchClassSessionsFromBackend } from '../backend-client.js';
 
 export function renderStudentCourse(params = {}) {
   const courseId = params.courseId || getParam('courseId');
@@ -77,31 +76,5 @@ ${s ? `
 </div>`;
 
   return renderShell(content, 'student-home');
-}
-
-export function initStudentCourse(params = {}) {
-  const courseId = params.courseId || getParam('courseId');
-  let active = true;
-
-  async function syncFromBackend() {
-    const remote = await fetchClassSessionsFromBackend();
-    if (!active) return;
-    if (remote && upsertSyncedClassSessions(remote)) {
-      navigate('student-course', { courseId });
-    }
-  }
-
-  const unsubSync = subscribeDataSync(() => {
-    if (active) navigate('student-course', { courseId });
-  });
-
-  syncFromBackend();
-  const pollTimer = setInterval(syncFromBackend, 2500);
-
-  window.__edufocus_student_cleanup = () => {
-    active = false;
-    unsubSync();
-    clearInterval(pollTimer);
-  };
 }
 

@@ -7,8 +7,6 @@ import { getCourse, getSessions, getActiveSession, getRoster, createSession } fr
 import { esc, badge, btn, toast, initials } from '../ui.js';
 import { recentSessionsTable } from './teacher-home.js';
 import { navigate, getParam } from '../router.js';
-import { getCurrentUser } from '../auth.js';
-import { publishClassSessionToBackend } from '../backend-client.js';
 
 let _openSessionModal = null;
 
@@ -156,8 +154,6 @@ export function showOpenSessionModal(courseId) {
     errEl.classList.add('hidden');
 
     const session = createSession(courseId, selectedType, title, duration);
-    const user = getCurrentUser();
-    publishClassSessionToBackend(session, user ? user.name : null);
     modalRoot.innerHTML = '';
     toast('Đã mở phiên: ' + title);
     navigate('teacher-session', { sessionId: session.id });

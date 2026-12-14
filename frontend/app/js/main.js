@@ -19,12 +19,12 @@ import { renderRegister,       initRegister }        from './pages/register.js';
 import { renderForgot,         initForgot }          from './pages/forgot.js';
 import { renderTeacherHome,    initTeacherHome }     from './pages/teacher-home.js';
 import { renderTeacherCourse,  initTeacherCourse }   from './pages/teacher-course.js';
-import { renderTeacherSession, initTeacherSession, setRosterFilter, setRosterQuery, toggleCameraWall,
+import { renderTeacherSession, setRosterFilter, setRosterQuery, toggleCameraWall,
          resetRosterFilter, showEndSessionModal, rosterRows }   from './pages/teacher-session.js';
 import { renderTeacherStudent, toggleStudentFeed }   from './pages/teacher-student.js';
 import { renderTeacherReports }                      from './pages/teacher-reports.js';
-import { renderStudentHome, initStudentHome }       from './pages/student-home.js';
-import { renderStudentCourse, initStudentCourse }   from './pages/student-course.js';
+import { renderStudentHome }                         from './pages/student-home.js';
+import { renderStudentCourse }                       from './pages/student-course.js';
 import { renderStudentPrepare, initStudentPrepare }  from './pages/student-prepare.js';
 import { renderStudentLive,    initStudentLive }      from './pages/student-live.js';
 import { renderStudentHistory }                      from './pages/student-history.js';
@@ -38,7 +38,6 @@ function renderPage(route, params = {}) {
   if (window.__edufocus_live_cleanup)    { window.__edufocus_live_cleanup();    window.__edufocus_live_cleanup    = null; }
   if (window.__edufocus_prepare_cleanup) { window.__edufocus_prepare_cleanup(); window.__edufocus_prepare_cleanup = null; }
   if (window.__edufocus_teacher_cleanup) { window.__edufocus_teacher_cleanup(); window.__edufocus_teacher_cleanup = null; }
-  if (window.__edufocus_student_cleanup) { window.__edufocus_student_cleanup(); window.__edufocus_student_cleanup = null; }
 
   // Expose DB for template functions
   window.__edufocus_db = _getData();
@@ -71,9 +70,6 @@ function renderPage(route, params = {}) {
     case 'forgot':          initForgot();                  break;
     case 'teacher-home':    initTeacherHome();             break;
     case 'teacher-course':  initTeacherCourse();           break;
-    case 'teacher-session': initTeacherSession(params);    break;
-    case 'student-home':    initStudentHome();             break;
-    case 'student-course':  initStudentCourse(params);     break;
     case 'student-prepare': initStudentPrepare(params);    break;
     case 'student-live':    initStudentLive(params);       break;
   }
@@ -114,6 +110,28 @@ function handleClick(e) {
       sessionStorage.removeItem('edufocus-route');
       logoutAsync().finally(() => navigate('login'));
       break;
+
+    case 'quick-start-session': {
+      const kind = tgt.dataset.sessionKind || 'Phiên học';
+      const title = kind === 'Phiên thi' ? 'Phiên thi trực tuyến & Đánh giá HCI' : 'Phiên tự học có hỗ trợ quan sát';
+      const localSess = createSession('C001', kind, title, kind === 'Phiên thi' ? 60 : 45);
+      const user = getCurrentUser();
+      if (user && user.backendConnected) {
+        createBackendSession(kind)
+          .then(apiSess => {
+            if (apiSess && apiSess.session_id) {
+              mapUiSessionToBackendId(localSess.id, apiSess.session_id);
+            }
+            navigate('student-prepare', { sessionId: localSess.id, courseId: 'C001' });
+          })
+          .catch(() => {
+            navigate('student-prepare', { sessionId: localSess.id, courseId: 'C001' });
+          });
+      } else {
+        navigate('student-prepare', { sessionId: localSess.id, courseId: 'C001' });
+      }
+      break;
+    }
 
     case 'reset-demo':
       import('./data.js').then(({ resetData }) => {
