@@ -9,9 +9,8 @@
 import { initRouter, navigate, getCurrentRoute, getParam } from './router.js';
 import { getCurrentUser, logoutAsync } from './auth.js';
 import { toast } from './ui.js';
-import { getCourse, getSession, createSession, seedAttendance, getData as _getData } from './data.js';
+import { getCourse, getSession, seedAttendance, getData as _getData } from './data.js';
 import { stopCurrentCamera } from './camera.js';
-import { createBackendSession, mapUiSessionToBackendId } from './backend-client.js';
 
 // Pages
 import { renderLogin,          initLogin }          from './pages/login.js';
@@ -110,28 +109,6 @@ function handleClick(e) {
       sessionStorage.removeItem('edufocus-route');
       logoutAsync().finally(() => navigate('login'));
       break;
-
-    case 'quick-start-session': {
-      const kind = tgt.dataset.sessionKind || 'Phiên học';
-      const title = kind === 'Phiên thi' ? 'Phiên thi trực tuyến & Đánh giá HCI' : 'Phiên tự học có hỗ trợ quan sát';
-      const localSess = createSession('C001', kind, title, kind === 'Phiên thi' ? 60 : 45);
-      const user = getCurrentUser();
-      if (user && user.backendConnected) {
-        createBackendSession(kind)
-          .then(apiSess => {
-            if (apiSess && apiSess.session_id) {
-              mapUiSessionToBackendId(localSess.id, apiSess.session_id);
-            }
-            navigate('student-prepare', { sessionId: localSess.id, courseId: 'C001' });
-          })
-          .catch(() => {
-            navigate('student-prepare', { sessionId: localSess.id, courseId: 'C001' });
-          });
-      } else {
-        navigate('student-prepare', { sessionId: localSess.id, courseId: 'C001' });
-      }
-      break;
-    }
 
     case 'reset-demo':
       import('./data.js').then(({ resetData }) => {

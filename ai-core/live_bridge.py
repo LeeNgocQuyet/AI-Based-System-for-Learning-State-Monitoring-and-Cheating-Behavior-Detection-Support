@@ -167,11 +167,15 @@ def build_engine_config(
     mar_onset: float | None = None,
     mar_offset: float | None = None,
     inner_lip_mar_preset: bool = False,
+    live_mode: bool = False,
 ) -> EngineConfig:
-    cfg = EngineConfig()
-    if inner_lip_mar_preset:
-        cfg.mar_onset_threshold = 0.18
-        cfg.mar_offset_threshold = 0.10
+    if live_mode:
+        cfg = EngineConfig.for_live_webcam(inner_lip_mar=inner_lip_mar_preset, low_latency=True)
+    else:
+        cfg = EngineConfig()
+        if inner_lip_mar_preset:
+            cfg.mar_onset_threshold = 0.18
+            cfg.mar_offset_threshold = 0.10
     if mar_onset is not None:
         cfg.mar_onset_threshold = mar_onset
     if mar_offset is not None:
@@ -206,6 +210,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Calibrate MAR hysteresis (0.18 / 0.10) to AI Core inner-lip scale")
     parser.add_argument("--mar-onset", type=float, help="Custom MAR onset threshold override")
     parser.add_argument("--mar-offset", type=float, help="Custom MAR offset threshold override")
+    parser.add_argument("--live-mode", action="store_true", default=None,
+                        help="Enable low-latency emit_on_onset rules (default for --camera/--video)")
+    parser.add_argument("--no-live-mode", dest="live_mode", action="store_false",
+                        help="Disable low-latency emit_on_onset rules")
 
     parser.add_argument("--api-base-url", default="http://127.0.0.1:8000", help="Backend API base URL")
     parser.add_argument("--service-token", help="JWT service token for Backend /events ingestion")
@@ -227,10 +235,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def run_bridge(args: argparse.Namespace, stop: Event) -> dict[str, int]:
+    live_mode = args.live_mode if args.live_mode is not None else (args.signals_in is None)
     cfg = build_engine_config(
         mar_onset=args.mar_onset,
         mar_offset=args.mar_offset,
         inner_lip_mar_preset=args.inner_lip_mar_preset,
+        live_mode=live_mode,
     )
     engine = RulesEngineV1(config=cfg, validate_schemas=True)
     session_uuid = normalize_session_uuid(args.session_id)

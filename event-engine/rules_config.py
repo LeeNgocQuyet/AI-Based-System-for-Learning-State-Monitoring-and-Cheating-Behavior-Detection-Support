@@ -75,9 +75,42 @@ class EngineConfig:
     )
 
     @classmethod
-    def for_live_webcam(cls, inner_lip_mar: bool = True) -> "EngineConfig":
+    def for_live_webcam(cls, inner_lip_mar: bool = True, low_latency: bool = True) -> "EngineConfig":
         """Tạo cấu hình tối ưu cho cảnh báo trực tiếp từ webcam (phát tại onset + khớp thang MAR môi trong)."""
         cfg = cls(emit_on_onset=True)
+        if low_latency:
+            cfg.ema_alpha = 0.55
+            cfg.landmark_grace_sec = 0.4
+            cfg.eyes_closed = TemporalRuleConfig(
+                event_type="EYES_CLOSED",
+                onset_sec=1.5,
+                offset_sec=1.0,
+                cooldown_sec=3.0,
+            )
+            cfg.mouth_open = TemporalRuleConfig(
+                event_type="MOUTH_OPEN",
+                onset_sec=1.2,
+                offset_sec=1.0,
+                cooldown_sec=4.0,
+            )
+            cfg.head_turned = TemporalRuleConfig(
+                event_type="HEAD_TURNED",
+                onset_sec=1.5,
+                offset_sec=1.0,
+                cooldown_sec=3.0,
+            )
+            cfg.face_not_detected = TemporalRuleConfig(
+                event_type="FACE_NOT_DETECTED",
+                onset_sec=1.2,
+                offset_sec=1.0,
+                cooldown_sec=3.0,
+            )
+            cfg.multiple_faces = TemporalRuleConfig(
+                event_type="MULTIPLE_FACES",
+                onset_sec=1.0,
+                offset_sec=1.0,
+                cooldown_sec=3.0,
+            )
         if inner_lip_mar:
             cfg.mar_onset_threshold = 0.18
             cfg.mar_offset_threshold = 0.10

@@ -38,7 +38,7 @@ class Settings:
     access_token_minutes: int = int(os.getenv("ACCESS_TOKEN_MINUTES", "15"))
     refresh_token_days: int = int(os.getenv("REFRESH_TOKEN_DAYS", "7"))
     service_token_minutes: int = int(os.getenv("SERVICE_TOKEN_MINUTES", "60"))
-    alert_cooldown_seconds: int = int(os.getenv("ALERT_COOLDOWN_SECONDS", "15"))
+    alert_cooldown_seconds: int = int(os.getenv("ALERT_COOLDOWN_SECONDS", "5"))
     enable_phone_detection: bool = os.getenv("ENABLE_PHONE_DETECTION", "false").lower() == "true"
     auto_grant_demo_instructors: bool = os.getenv("AUTO_GRANT_DEMO_INSTRUCTORS", "false").lower() == "true"
     cors_origins: tuple[str, ...] = tuple(
