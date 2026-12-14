@@ -3,6 +3,8 @@
  */
 
 const STORAGE_KEY = 'edufocus-v1';
+const SYNC_CHANNEL_NAME = 'edufocus-sync';
+const _syncChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(SYNC_CHANNEL_NAME) : null;
 
 export const MOCK_ACCOUNTS = [
   {
@@ -187,12 +189,80 @@ export function getData() {
   return db;
 }
 
-export function saveData(db) {
+export function saveData(db, { broadcast = true } = {}) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+    if (broadcast && _syncChannel) {
+      _syncChannel.postMessage({ type: 'db-updated', at: Date.now() });
+    }
   } catch (e) {
     console.warn('saveData error', e);
   }
+}
+
+export function subscribeDataSync(onChange) {
+  const onStorage = (e) => {
+    if (e.key === STORAGE_KEY) onChange();
+  };
+  const onMessage = (e) => {
+    if (e && e.data && e.data.type === 'db-updated') onChange();
+  };
+  window.addEventListener('storage', onStorage);
+  if (_syncChannel) _syncChannel.addEventListener('message', onMessage);
+  return () => {
+    window.removeEventListener('storage', onStorage);
+    if (_syncChannel) _syncChannel.removeEventListener('message', onMessage);
+  };
+}
+
+export function upsertSyncedClassSessions(remoteSessions) {
+  if (!Array.isArray(remoteSessions) || !remoteSessions.length) return false;
+  const db = getData();
+  let changed = false;
+
+  for (const remote of remoteSessions) {
+    if (!remote || !remote.id) continue;
+    const idx = db.sessions.findIndex(s => s.id === remote.id);
+    if (idx === -1) {
+      db.sessions.push({
+        id: remote.id,
+        courseId: remote.courseId || 'C001',
+        type: remote.type || 'Phiên học',
+        title: remote.title || 'Phiên học trực tuyến',
+        duration: remote.duration || 90,
+        status: remote.status || 'Đang diễn ra',
+        startedAt: remote.startedAt || new Date().toISOString(),
+        startedLabel: remote.startedLabel || 'Vừa bắt đầu',
+        participants: Array.isArray(remote.participants) ? remote.participants : [],
+        events: Array.isArray(remote.events) ? remote.events : [],
+        attendanceSeeded: Boolean(remote.attendanceSeeded),
+      });
+      changed = true;
+    } else {
+      const local = db.sessions[idx];
+      const nextStatus = remote.status || local.status;
+      const remoteParts = Array.isArray(remote.participants) ? remote.participants : [];
+      // Merge participants by studentId so local & remote joins are preserved
+      const mergedMap = new Map();
+      for (const p of (local.participants || [])) mergedMap.set(p.studentId, p);
+      for (const p of remoteParts) mergedMap.set(p.studentId, p);
+      const mergedParticipants = Array.from(mergedMap.values());
+
+      if (local.status !== nextStatus || mergedParticipants.length !== (local.participants || []).length) {
+        db.sessions[idx] = {
+          ...local,
+          status: nextStatus,
+          participants: mergedParticipants,
+        };
+        changed = true;
+      }
+    }
+  }
+
+  if (changed) {
+    saveData(db, { broadcast: false });
+  }
+  return changed;
 }
 
 export function resetData() {

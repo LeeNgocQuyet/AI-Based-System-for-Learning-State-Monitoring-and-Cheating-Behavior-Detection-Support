@@ -4,12 +4,12 @@
  */
 
 import { renderShell } from './shell.js';
-import { getSession, getCourse } from '../data.js';
+import { getSession, getCourse, studentJoinSession } from '../data.js';
 import { getCurrentUser } from '../auth.js';
 import { esc, badge, btn, toast } from '../ui.js';
 import { navigate, getParam } from '../router.js';
 import { requestCamera, attachToVideo, stopCurrentCamera, CameraError } from '../camera.js';
-import { createBackendSession, mapUiSessionToBackendId, resolveBackendSessionId } from '../backend-client.js';
+import { createBackendSession, mapUiSessionToBackendId, resolveBackendSessionId, joinClassSessionOnBackend } from '../backend-client.js';
 
 let _stream     = null;
 let _cameraStatus = 'idle'; // 'idle' | 'requesting' | 'ready' | 'denied' | 'unavailable' | 'unsupported'
@@ -236,6 +236,10 @@ export function initStudentPrepare(params = {}) {
       }
       const user = getCurrentUser();
       const s = getSession(sessionId);
+      if (user) {
+        studentJoinSession(sessionId, user.id, user.name);
+        joinClassSessionOnBackend(sessionId, user);
+      }
       if (user && user.backendConnected && !resolveBackendSessionId(sessionId)) {
         joinBtn.disabled = true;
         joinBtn.textContent = 'Đang khởi tạo phiên Backend…';

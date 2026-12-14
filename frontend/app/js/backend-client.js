@@ -298,3 +298,66 @@ export function connectTeacherLiveSocket(handlers = {}) {
   if (!token) return () => {};
   return connectRealtimeSocket(buildTeacherWsUrl(token), handlers);
 }
+
+async function classSessionFetch(path, { method = 'GET', body = undefined } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1500);
+  try {
+    const headers = { Accept: 'application/json' };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const res = await fetch(`${API_BASE_URL}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    return json ? json.data : null;
+  } catch (e) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function fetchClassSessionsFromBackend() {
+  return await classSessionFetch('/class-sessions');
+}
+
+export async function publishClassSessionToBackend(session, teacherName = null) {
+  if (!session || !session.id) return null;
+  return await classSessionFetch('/class-sessions', {
+    method: 'POST',
+    body: {
+      id: session.id,
+      course_id: session.courseId || 'C001',
+      type: session.type || 'Phiên học',
+      title: session.title || 'Phiên học trực tuyến',
+      duration: Number(session.duration) || 90,
+      status: session.status || 'Đang diễn ra',
+      started_at: session.startedAt,
+      started_label: session.startedLabel || 'Vừa bắt đầu',
+      teacher_name: teacherName,
+    },
+  });
+}
+
+export async function joinClassSessionOnBackend(sessionId, user) {
+  if (!sessionId || !user) return null;
+  return await classSessionFetch(`/class-sessions/${encodeURIComponent(sessionId)}/join`, {
+    method: 'POST',
+    body: {
+      student_id: String(user.id),
+      student_name: user.name || 'Sinh viên',
+      status: 'stable',
+    },
+  });
+}
+
+export async function endClassSessionOnBackend(sessionId) {
+  if (!sessionId) return null;
+  return await classSessionFetch(`/class-sessions/${encodeURIComponent(sessionId)}/end`, {
+    method: 'POST',
+  });
+}

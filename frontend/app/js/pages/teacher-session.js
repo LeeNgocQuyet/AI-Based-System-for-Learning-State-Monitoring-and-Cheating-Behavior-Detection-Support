@@ -3,10 +3,11 @@
  */
 
 import { renderShell } from './shell.js';
-import { getSession, getCourse, updateSession, seedAttendance, getRoster } from '../data.js';
+import { getSession, getCourse, updateSession, seedAttendance, getRoster, subscribeDataSync, upsertSyncedClassSessions } from '../data.js';
 import { esc, badge, btn, toast, initials } from '../ui.js';
 import { navigate, getParam } from '../router.js';
 import { mockCameraFrame, cameraTile } from './mock-camera.js';
+import { endClassSessionOnBackend, fetchClassSessionsFromBackend } from '../backend-client.js';
 
 let _rosterFilter = 'all';
 let _rosterQuery  = '';
@@ -355,9 +356,28 @@ export function showEndSessionModal(sessionId) {
 
   document.getElementById('confirm-end-btn').addEventListener('click', () => {
     updateSession(sessionId, { status: 'Đã kết thúc' });
+    endClassSessionOnBackend(sessionId);
     modalRoot.innerHTML = '';
     toast('Phiên đã được kết thúc.');
     navigate('teacher-home');
   });
+}
+
+export function initTeacherSession(params = {}) {
+  const sessionId = params.sessionId || getParam('sessionId');
+  const rerender = () => navigate('teacher-session', { sessionId });
+
+  const unsubSync = subscribeDataSync(rerender);
+  const pollTimer = setInterval(async () => {
+    const remote = await fetchClassSessionsFromBackend();
+    if (remote && upsertSyncedClassSessions(remote)) {
+      rerender();
+    }
+  }, 2500);
+
+  window.__edufocus_teacher_cleanup = () => {
+    unsubSync();
+    clearInterval(pollTimer);
+  };
 }
 

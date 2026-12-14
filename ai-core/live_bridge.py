@@ -167,11 +167,15 @@ def build_engine_config(
     mar_onset: float | None = None,
     mar_offset: float | None = None,
     inner_lip_mar_preset: bool = False,
+    live_mode: bool = False,
 ) -> EngineConfig:
-    cfg = EngineConfig()
-    if inner_lip_mar_preset:
-        cfg.mar_onset_threshold = 0.18
-        cfg.mar_offset_threshold = 0.10
+    if live_mode:
+        cfg = EngineConfig.for_live_webcam(inner_lip_mar=inner_lip_mar_preset)
+    else:
+        cfg = EngineConfig()
+        if inner_lip_mar_preset:
+            cfg.mar_onset_threshold = 0.18
+            cfg.mar_offset_threshold = 0.10
     if mar_onset is not None:
         cfg.mar_onset_threshold = mar_onset
     if mar_offset is not None:
@@ -227,10 +231,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def run_bridge(args: argparse.Namespace, stop: Event) -> dict[str, int]:
+    is_live_stream = args.camera is not None or args.video is not None
     cfg = build_engine_config(
         mar_onset=args.mar_onset,
         mar_offset=args.mar_offset,
         inner_lip_mar_preset=args.inner_lip_mar_preset,
+        live_mode=is_live_stream,
     )
     engine = RulesEngineV1(config=cfg, validate_schemas=True)
     session_uuid = normalize_session_uuid(args.session_id)
