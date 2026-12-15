@@ -3,10 +3,17 @@
  */
 
 import { renderShell } from './shell.js';
-import { getStudentCourses, getCourses, getActiveSession } from '../data.js';
+import {
+  getStudentCourses,
+  getCourses,
+  getActiveSession,
+  subscribeDataSync,
+  upsertSyncedClassSessions,
+} from '../data.js';
 import { getCurrentUser } from '../auth.js';
-import { esc, badge, btn, initials } from '../ui.js';
+import { esc, badge, btn, initials, toast } from '../ui.js';
 import { navigate } from '../router.js';
+import { fetchClassSessionsFromBackend } from '../backend-client.js';
 
 export function renderStudentHome() {
   const user    = getCurrentUser();
@@ -30,8 +37,7 @@ export function renderStudentHome() {
     <p class="sub">Xem các lớp học phần đang theo học và tham gia phiên nếu có thông báo.</p>
   </div>
   <div class="toolbar">
-    <button class="btn secondary" data-action="quick-start-session" data-session-kind="Phiên học">+ Bắt đầu Phiên học</button>
-    <button class="btn primary" data-action="quick-start-session" data-session-kind="Phiên thi">+ Bắt đầu Phiên thi / HCI</button>
+    <button class="btn secondary" id="btn-refresh-student-sessions" type="button">↻ Làm mới</button>
   </div>
 </div>
 
@@ -112,5 +118,38 @@ ${courses.length
 </div>`;
 
   return renderShell(content, 'student-home');
+}
+
+export function initStudentHome() {
+  let active = true;
+
+  async function syncFromBackend(manual = false) {
+    const remote = await fetchClassSessionsFromBackend();
+    if (!active) return;
+    if (remote && upsertSyncedClassSessions(remote)) {
+      navigate('student-home');
+      if (manual) toast('Đã cập nhật phiên học mới nhất.');
+    } else if (manual) {
+      toast('Danh sách phiên đã được cập nhật.');
+    }
+  }
+
+  const refreshBtn = document.getElementById('btn-refresh-student-sessions');
+  if (refreshBtn) {
+    refreshBtn.addEventListener('click', () => syncFromBackend(true));
+  }
+
+  const unsubSync = subscribeDataSync(() => {
+    if (active) navigate('student-home');
+  });
+
+  syncFromBackend(false);
+  const pollTimer = setInterval(() => syncFromBackend(false), 3000);
+
+  window.__edufocus_student_cleanup = () => {
+    active = false;
+    unsubSync();
+    clearInterval(pollTimer);
+  };
 }
 

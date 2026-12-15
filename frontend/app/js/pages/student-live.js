@@ -4,7 +4,14 @@
  */
 
 import { renderShell } from './shell.js';
-import { getSession, getCourse, studentJoinSession, updateSession } from '../data.js';
+import {
+  getSession,
+  getCourse,
+  studentJoinSession,
+  studentLeaveSession,
+  updateSession,
+  upsertSyncedClassSessions,
+} from '../data.js';
 import { getCurrentUser } from '../auth.js';
 import { esc, badge, btn, toast, initials } from '../ui.js';
 import { navigate, getParam } from '../router.js';
@@ -14,15 +21,27 @@ import {
   getSessionEvents,
   addManualEvent,
   appendBackendEvent,
+  attachEvidenceToEvent,
 } from '../events.js';
-import { attachToVideo, stopCurrentCamera } from '../camera.js';
+import {
+  attachToVideo,
+  captureVideoFrame,
+  getCurrentCameraStream,
+  requestCamera,
+  stopCurrentCamera,
+} from '../camera.js';
+import { startAiSession, sendAiFrame, stopAiSession } from '../ai-client.js';
 import {
   resolveBackendSessionId,
+  getAccessToken,
   pauseBackendSession,
   resumeBackendSession,
-  endBackendSession,
   sendBrowserEventToBackend,
   connectLearnerSessionSocket,
+  fetchClassSessionsFromBackend,
+  leaveClassSessionOnBackend,
+  tryRefreshAccessToken,
+  uploadEventEvidence,
   EVENT_LABELS_VI,
 } from '../backend-client.js';
 import {
@@ -41,6 +60,13 @@ let _sessionId    = null;
 let _liveStream   = null;
 let _pilotTimers  = [];
 let _pilotState   = null;
+let _aiSessionId  = null;
+let _aiFrameTimer = null;
+let _aiFrameInFlight = false;
+let _aiMonitorActive = false;
+let _classSyncTimer = null;
+let _endingHandled = false;
+const _uploadedEvidenceIds = new Set();
 
 export function renderStudentLive(params = {}) {
   const sessionId = params.sessionId || getParam('sessionId');
@@ -76,20 +102,13 @@ export function renderStudentLive(params = {}) {
     <span id="ws-live-badge" class="badge ${backendUuid ? 'b-blue' : 'b-grey'}">
       ${backendUuid ? 'Đang nối WS…' : 'Chế độ cục bộ'}
     </span>
+    <span id="ai-live-badge" class="badge ${backendUuid ? 'b-blue' : 'b-grey'}">
+      ${backendUuid ? 'Đang khởi động AI…' : 'AI chưa kết nối'}
+    </span>
     ${badge(s.type, isExam ? 'b-purple' : 'b-blue')}
     ${badge('Đang diễn ra', 'b-green')}
   </div>
 </div>
-
-${backendUuid ? `
-<div class="notice info" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-  <div>
-    <strong>Backend Session UUID (dùng cho AI Core <code>live_bridge.py --session-id</code>):</strong>
-    <code id="backend-uuid-text" style="margin-left:6px;user-select:all">${esc(backendUuid)}</code>
-  </div>
-  <button class="btn secondary btn-sm" id="btn-copy-session-uuid" type="button">Sao chép UUID</button>
-</div>
-` : ''}
 
 <div class="live-session-layout">
   <!-- Left column: Camera + HCI A/B Study Panel -->
@@ -97,10 +116,11 @@ ${backendUuid ? `
     <div class="card" style="overflow:hidden;border-radius:16px">
       <div class="live-camera-panel" id="live-camera-panel">
         <video id="live-video" autoplay muted playsinline style="width:100%;height:100%;object-fit:cover;display:none;border-radius:16px"></video>
-        <div id="live-camera-placeholder" style="display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;color:#8da995;padding:40px;text-align:center">
+        <div id="live-camera-placeholder" style="display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;color:#8da995;padding:40px;text-align:center">
           <span style="font-size:36px">📷</span>
-          <strong>Camera không được kích hoạt</strong>
-          <span style="font-size:12px">Camera của bạn không được kết nối trong phiên này.</span>
+          <strong>Camera chưa được kích hoạt</strong>
+          <span style="font-size:12px">Nếu bạn vừa tải lại trang (F5) hoặc mất kết nối camera, hãy bấm nút bên dưới để bật lại.</span>
+          <button type="button" class="btn primary btn-sm" id="btn-reconnect-camera">📷 Bật lại camera</button>
         </div>
         <div id="live-paused-overlay" class="paused-overlay" style="display:none">
           ⏸ Đã tạm dừng
@@ -118,7 +138,7 @@ ${backendUuid ? `
           <button class="btn secondary" id="btn-pause-resume">
             <span id="pause-label">⏸ Tạm dừng</span>
           </button>` : ''}
-          <button class="btn danger" id="btn-leave-session">Kết thúc / Rời phiên</button>
+          <button class="btn danger" id="btn-leave-session">Rời phiên</button>
         </div>
       </div>
     </div>
@@ -182,16 +202,18 @@ ${backendUuid ? `
         ${renderEventsList(events)}
       </div>
       <p class="footer-note" style="margin-top:8px">
-        Sự kiện chuyển tab và tín hiệu AI chỉ mô tả hành vi quan sát được để hỗ trợ xem xét, không phải kết luận gian lận hay tâm lý.
+        ${isExam
+          ? 'Sự kiện chuyển tab (kèm ảnh chụp xác minh) và tín hiệu AI chỉ mô tả hành vi quan sát được để hỗ trợ xem xét, không phải kết luận gian lận.'
+          : 'Tín hiệu AI chỉ hỗ trợ điểm danh và nhắc nhở tập trung (không theo dõi chuyển tab trong phiên học).'}
       </p>
     </div>
 
     <!-- Notice -->
-    <div class="notice warn">
-      <span>⚠</span>
+    <div class="notice ${isExam ? 'warn' : 'info'}">
+      <span>${isExam ? '⚠' : 'ℹ'}</span>
       <span>${isExam
-        ? 'Bạn đang trong phiên thi (không hỗ trợ tạm dừng). Tránh rời khỏi trang hoặc chuyển tab ngoài phạm vi cho phép.'
-        : 'Hãy duy trì sự tập trung trong suốt phiên học.'}</span>
+        ? 'Bạn đang trong phiên thi (không hỗ trợ tạm dừng). Tránh chuyển tab ngoài phạm vi cho phép — hệ thống sẽ ghi nhận và chụp ảnh khi quay lại tab.'
+        : 'Chế độ học tập chỉ hỗ trợ điểm danh và tăng tính tập trung (không ghi nhận chuyển tab).'}</span>
     </div>
   </div>
 </div>`;
@@ -207,34 +229,29 @@ export function initStudentLive(params = {}) {
 
   _sessionId = sessionId;
   _paused    = false;
+  _endingHandled = false;
+  _uploadedEvidenceIds.clear();
+
+  const currentSession = getSession(sessionId);
+  const isExam = currentSession && currentSession.type === 'Phiên thi';
 
   if (user && sessionId) {
     studentJoinSession(sessionId, user.id, user.name);
     addManualEvent(sessionId, 'joined', 'Tham gia phiên', 'Sinh viên đã vào phiên học.');
   }
 
-  const copyBtn = document.getElementById('btn-copy-session-uuid');
-  if (copyBtn && backendUuid) {
-    copyBtn.addEventListener('click', () => {
-      navigator.clipboard?.writeText(backendUuid).then(
-        () => toast('Đã sao chép Session UUID vào clipboard.'),
-        () => toast(`UUID: ${backendUuid}`)
-      );
-    });
-  }
-
   // Attach camera stream if available from prepare page & monitor physical disconnect
   const liveVideo  = document.getElementById('live-video');
   const camHolder  = document.getElementById('live-camera-placeholder');
-  _liveStream = window.__edufocus_camera_stream || null;
+  const reconnectCamBtn = document.getElementById('btn-reconnect-camera');
 
-  if (_liveStream && _liveStream.active && liveVideo) {
-    attachToVideo(_liveStream, liveVideo);
+  function bindCameraStream(stream) {
+    _liveStream = stream;
+    if (!stream || !stream.active || !liveVideo) return;
+    attachToVideo(stream, liveVideo);
     liveVideo.style.display = 'block';
     if (camHolder) camHolder.style.display = 'none';
-    window.__edufocus_camera_stream = null;
-
-    _liveStream.getVideoTracks().forEach(track => {
+    stream.getVideoTracks().forEach(track => {
       track.addEventListener('ended', () => {
         liveVideo.style.display = 'none';
         if (camHolder) camHolder.style.display = 'flex';
@@ -246,18 +263,45 @@ export function initStudentLive(params = {}) {
     });
   }
 
+  bindCameraStream(getCurrentCameraStream());
+
+  if (reconnectCamBtn) {
+    reconnectCamBtn.addEventListener('click', async () => {
+      reconnectCamBtn.disabled = true;
+      reconnectCamBtn.textContent = 'Đang bật camera…';
+      try {
+        const stream = await requestCamera();
+        bindCameraStream(stream);
+        toast('Đã kết nối lại camera.');
+        if (backendUuid && !_aiSessionId) {
+          startAiMonitor(backendUuid, liveVideo);
+        }
+      } catch (err) {
+        toast(err.message || 'Không thể bật lại camera.');
+      } finally {
+        reconnectCamBtn.disabled = false;
+        reconnectCamBtn.textContent = '📷 Bật lại camera';
+      }
+    });
+  }
+
   // Start drift-free wall-clock timer
   const clockEl = document.getElementById('live-clock');
   startTimer(sessionId, (elapsed, formatted) => {
     if (clockEl) clockEl.textContent = formatted;
   });
 
-  // Visibility tracking -> syncs TAB_HIDDEN to Backend & updates list
-  _cleanupVis = initVisibilityTracking(sessionId, (sigType, durationMs) => {
-    updateEventsList();
-    presentHciAlert({ eventType: sigType, durationMs });
-  });
-  document.addEventListener('visibilitychange', updateEventsList);
+  // Visibility tracking: ONLY enabled in EXAM sessions (capture webcam snapshot on return)
+  if (isExam) {
+    _cleanupVis = initVisibilityTracking(sessionId, (sigType, durationMs, evData) => {
+      updateEventsList();
+      presentHciAlert({ eventType: sigType, durationMs });
+      if (backendUuid && evData && evData.event_id) {
+        captureAndUploadEvidence(backendUuid, evData, liveVideo);
+      }
+    });
+    document.addEventListener('visibilitychange', updateEventsList);
+  }
 
   // Realtime WebSocket subscription when connected to Backend
   const wsBadge = document.getElementById('ws-live-badge');
@@ -272,12 +316,19 @@ export function initStudentLive(params = {}) {
       onEvent: (evData) => {
         appendBackendEvent(sessionId, evData);
         updateEventsList();
+        if (evData && evData.event_type && evData.event_type !== 'CONNECTION_LOST') {
+          captureAndUploadEvidence(backendUuid, evData, liveVideo);
+        }
       },
       onAlert: (evData) => {
         presentHciAlert({
           eventType: evData.event_type,
           durationMs: evData.duration_ms,
         });
+        captureAndUploadEvidence(backendUuid, evData, liveVideo);
+      },
+      onSessionEnded: () => {
+        handleInstructorEndedSession(sessionId);
       },
       onClose: () => {
         if (wsBadge) {
@@ -286,6 +337,16 @@ export function initStudentLive(params = {}) {
         }
       },
     });
+    startAiMonitor(backendUuid, liveVideo);
+    _classSyncTimer = setInterval(async () => {
+      const remote = await fetchClassSessionsFromBackend();
+      if (!remote) return;
+      upsertSyncedClassSessions(remote);
+      const updated = getSession(sessionId);
+      if (updated && updated.status !== 'Đang diễn ra') {
+        handleInstructorEndedSession(sessionId);
+      }
+    }, 4000);
   }
 
   // Pause / Resume (LEARNING sessions only)
@@ -314,6 +375,7 @@ export function initStudentLive(params = {}) {
           if (pauseOverlay) pauseOverlay.style.display = 'flex';
           addManualEvent(sessionId, 'paused', 'Tạm dừng phiên', 'Sinh viên đã tạm dừng phiên học.');
         }
+
         updateEventsList();
       } finally {
         pauseBtn.disabled = false;
@@ -332,6 +394,169 @@ export function initStudentLive(params = {}) {
 
   // Cleanup on navigate away or browser Back button
   window.__edufocus_live_cleanup = () => cleanupLivePage(sessionId);
+}
+
+function handleInstructorEndedSession(sessionId) {
+  if (_endingHandled) return;
+  _endingHandled = true;
+  if (sessionId) updateSession(sessionId, { status: 'Đã kết thúc' });
+  cleanupLivePage(sessionId);
+  if (_liveStream) {
+    _liveStream.getTracks().forEach(t => t.stop());
+    _liveStream = null;
+  }
+  stopCurrentCamera();
+  const modalRoot = document.getElementById('modal-root');
+  if (modalRoot) modalRoot.innerHTML = '';
+  toast('Giảng viên đã kết thúc phiên.');
+  navigate('student-home');
+}
+
+async function startAiMonitor(backendSessionId, videoElement) {
+  const aiBadge = document.getElementById('ai-live-badge');
+  if (!backendSessionId || !videoElement) return;
+  if (!_liveStream || !_liveStream.active) {
+    if (aiBadge) {
+      aiBadge.textContent = 'AI tắt (chưa có camera)';
+      aiBadge.className = 'badge b-grey';
+    }
+    return;
+  }
+
+  _aiMonitorActive = true;
+
+  const setAiBadge = (text, cls) => {
+    if (!aiBadge || !aiBadge.isConnected) return;
+    aiBadge.textContent = text;
+    aiBadge.className = `badge ${cls}`;
+  };
+
+  async function ensureAiSession() {
+    await tryRefreshAccessToken();
+    let token = getAccessToken();
+    if (!token) throw new Error('Authentication required');
+    try {
+      return await startAiSession(backendSessionId, token);
+    } catch (err) {
+      if (err.status !== 401 || !await tryRefreshAccessToken()) throw err;
+      token = getAccessToken();
+      return await startAiSession(backendSessionId, token);
+    }
+  }
+
+  try {
+    const aiSession = await ensureAiSession();
+    if (!_aiMonitorActive) {
+      stopAiSession(aiSession.ai_session_id);
+      return;
+    }
+    _aiSessionId = aiSession.ai_session_id;
+    setAiBadge('● AI đang phân tích', 'b-green');
+
+    let consecutiveErrors = 0;
+
+    const scheduleNextFrame = (delayMs = 300) => {
+      if (!_aiMonitorActive) return;
+      _aiFrameTimer = setTimeout(processNextFrame, delayMs);
+    };
+
+    const processNextFrame = async () => {
+      if (!_aiMonitorActive || !_aiSessionId) return;
+      if (_paused) {
+        setAiBadge('AI tạm dừng', 'b-grey');
+        scheduleNextFrame(500);
+        return;
+      }
+      if (!videoElement.isConnected) return;
+      if (!videoElement.videoWidth || videoElement.readyState < 2) {
+        scheduleNextFrame(250);
+        return;
+      }
+      if (_aiFrameInFlight) {
+        scheduleNextFrame(150);
+        return;
+      }
+
+      _aiFrameInFlight = true;
+      try {
+        const blob = await captureVideoFrame(videoElement);
+        const result = await sendAiFrame(_aiSessionId, blob);
+        consecutiveErrors = 0;
+
+        if (result && result.session_ended) {
+          handleInstructorEndedSession(_sessionId);
+          return;
+        }
+        if (result && Array.isArray(result.delivery_errors) && result.delivery_errors.length) {
+          console.warn('AI event delivery warnings:', result.delivery_errors);
+        }
+        setAiBadge('● AI đang phân tích', 'b-green');
+        scheduleNextFrame(300);
+      } catch (err) {
+        consecutiveErrors += 1;
+        if (err.status === 401) {
+          const refreshed = await tryRefreshAccessToken();
+          if (refreshed) {
+            try {
+              const restarted = await startAiSession(backendSessionId, getAccessToken());
+              _aiSessionId = restarted.ai_session_id;
+              consecutiveErrors = 0;
+              setAiBadge('● AI đang phân tích', 'b-green');
+              scheduleNextFrame(300);
+              return;
+            } catch (restartError) {
+              console.warn('AI session refresh failed', restartError);
+            }
+          }
+          setAiBadge('AI mất xác thực', 'b-red');
+          if (consecutiveErrors < 5) scheduleNextFrame(1000);
+          return;
+        }
+        if (err.status === 404) {
+          try {
+            const restarted = await startAiSession(backendSessionId, getAccessToken());
+            _aiSessionId = restarted.ai_session_id;
+            consecutiveErrors = 0;
+            setAiBadge('● AI đang phân tích', 'b-green');
+            scheduleNextFrame(300);
+            return;
+          } catch (restartError) {
+            console.warn('AI session restart failed', restartError);
+          }
+        }
+        if (err.status === 400) {
+          console.warn('AI skipped an invalid frame', err);
+          scheduleNextFrame(300);
+          return;
+        }
+        setAiBadge('AI gián đoạn', 'b-amber');
+        scheduleNextFrame(Math.min(3000, 500 * consecutiveErrors));
+      } finally {
+        _aiFrameInFlight = false;
+      }
+    };
+
+    scheduleNextFrame(200);
+  } catch (err) {
+    setAiBadge('AI không kết nối', 'b-red');
+    console.warn('AI monitor unavailable', err);
+  }
+}
+
+async function captureAndUploadEvidence(backendSessionId, eventData, videoElement) {
+  if (!backendSessionId || !eventData?.event_id || !videoElement) return;
+  if (_uploadedEvidenceIds.has(eventData.event_id)) return;
+  if (!videoElement.videoWidth || !videoElement.videoHeight) return;
+  _uploadedEvidenceIds.add(eventData.event_id);
+  try {
+    const blob = await captureVideoFrame(videoElement);
+    const evidence = await uploadEventEvidence(backendSessionId, eventData.event_id, blob);
+    attachEvidenceToEvent(_sessionId, eventData.event_id, evidence.evidence_id);
+    updateEventsList();
+  } catch (err) {
+    _uploadedEvidenceIds.delete(eventData.event_id);
+    console.warn('Evidence capture failed', err);
+  }
 }
 
 function initHciPilotControls(sessionId) {
@@ -507,11 +732,11 @@ function showLeaveModal(sessionId, courseId, backendUuid) {
   modalRoot.innerHTML = `
 <div class="overlay" id="leave-overlay">
   <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
-    <h3>Kết thúc / Rời phiên?</h3>
-    <p>Phiên hiện tại sẽ kết thúc và lưu lại toàn bộ thời lượng cùng lịch sử sự kiện.</p>
+    <h3>Rời phiên?</h3>
+    <p>Bạn sẽ rời phiên này nhưng phiên vẫn tiếp tục cho các sinh viên khác. Chỉ giảng viên mới có thể kết thúc phiên.</p>
     <div class="modal-actions">
       <button class="btn secondary" id="cancel-leave">Ở lại phiên</button>
-      <button class="btn danger" id="confirm-leave">Xác nhận rời phiên</button>
+      <button class="btn danger" id="confirm-leave">Xác nhận rời</button>
     </div>
   </div>
 </div>`;
@@ -521,14 +746,22 @@ function showLeaveModal(sessionId, courseId, backendUuid) {
   });
   document.getElementById('cancel-leave').addEventListener('click', () => modalRoot.innerHTML = '');
   document.getElementById('confirm-leave').addEventListener('click', async () => {
-    if (backendUuid) {
-      await endBackendSession(backendUuid).catch(() => {});
-      updateSession(sessionId, { status: 'Đã kết thúc' });
+    const currentUser = getCurrentUser();
+    if (currentUser && sessionId) {
+      studentLeaveSession(sessionId, currentUser.id);
+      if (currentUser.backendConnected) {
+        await leaveClassSessionOnBackend(sessionId, currentUser.id);
+      }
     }
-    addManualEvent(sessionId, 'left', 'Rời phiên', 'Sinh viên đã kết thúc phiên học.');
+    addManualEvent(sessionId, 'left', 'Rời phiên', 'Sinh viên đã rời phiên; phiên vẫn tiếp tục hoạt động.');
     cleanupLivePage(sessionId);
+    if (_liveStream) {
+      _liveStream.getTracks().forEach(t => t.stop());
+      _liveStream = null;
+    }
+    stopCurrentCamera();
     modalRoot.innerHTML = '';
-    toast('Đã kết thúc phiên học.');
+    toast('Đã rời phiên.');
     navigate('student-home');
   });
 }
@@ -542,10 +775,10 @@ function cleanupLivePage(sessionId) {
   document.removeEventListener('visibilitychange', updateEventsList);
 
   if (_disconnectWs) { _disconnectWs(); _disconnectWs = null; }
-
-  if (_liveStream) {
-    _liveStream.getTracks().forEach(t => t.stop());
-    _liveStream = null;
-  }
-  stopCurrentCamera();
+  if (_classSyncTimer) { clearInterval(_classSyncTimer); _classSyncTimer = null; }
+  _aiMonitorActive = false;
+  if (_aiFrameTimer) { clearTimeout(_aiFrameTimer); clearInterval(_aiFrameTimer); _aiFrameTimer = null; }
+  _aiFrameInFlight = false;
+  stopAiSession(_aiSessionId);
+  _aiSessionId = null;
 }

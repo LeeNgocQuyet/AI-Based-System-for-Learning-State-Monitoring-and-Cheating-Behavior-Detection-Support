@@ -12,7 +12,7 @@ export function renderShell(contentHTML, activeRoute = '') {
   if (!user) return contentHTML;
 
   const isTeacher = user.role === 'teacher';
-  const courses   = isTeacher ? getCourses(user.id) : getCourses();
+  const courses   = isTeacher ? getCourses(user.backendConnected ? undefined : user.id) : getCourses();
 
   /* ---- Top navigation items ---- */
   const navItems = isTeacher

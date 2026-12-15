@@ -42,8 +42,10 @@
         "EYES_CLOSED",
         "MOUTH_OPEN",
         "HEAD_TURNED",
+        "HEAD_NOD",
         "FACE_NOT_DETECTED",
         "MULTIPLE_FACES",
+        "PHONE_DETECTED",
         "TAB_HIDDEN"
       ]
     },
@@ -85,6 +87,14 @@
             "last_sequence": {
               "type": "integer",
               "minimum": 0
+            },
+            "phone_confidence": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 1
             }
           },
           "required": [
@@ -144,8 +154,10 @@
               "EYES_CLOSED",
               "MOUTH_OPEN",
               "HEAD_TURNED",
+              "HEAD_NOD",
               "FACE_NOT_DETECTED",
-              "MULTIPLE_FACES"
+              "MULTIPLE_FACES",
+              "PHONE_DETECTED"
             ]
           },
           "evidence": {

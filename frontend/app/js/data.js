@@ -378,6 +378,72 @@ export function studentJoinSession(sessionId, studentId, studentName) {
   return session;
 }
 
+export function studentLeaveSession(sessionId, studentId) {
+  const db = getData();
+  const session = db.sessions.find(s => s.id === sessionId);
+  if (!session) return null;
+  session.participants = (session.participants || []).map(p =>
+    p.studentId === studentId ? { ...p, status: 'left', leftAt: new Date().toISOString() } : p
+  );
+  const idx = db.sessions.findIndex(s => s.id === sessionId);
+  db.sessions[idx] = session;
+  saveData(db);
+  return session;
+}
+
+export function upsertSyncedClassSessions(remoteSessions) {
+  if (!Array.isArray(remoteSessions)) return false;
+  const db = getData();
+  let changed = false;
+
+  for (const remote of remoteSessions) {
+    if (!remote || !remote.id) continue;
+    const idx = db.sessions.findIndex(s => s.id === remote.id);
+    if (idx === -1) {
+      db.sessions.push({
+        id: remote.id,
+        courseId: remote.courseId || 'C001',
+        type: remote.type || 'Phiên học',
+        title: remote.title || 'Phiên học',
+        duration: Number(remote.duration) || 90,
+        status: remote.status || 'Đang diễn ra',
+        startedAt: remote.startedAt || new Date().toISOString(),
+        startedLabel: remote.startedLabel || 'Vừa bắt đầu',
+        participants: Array.isArray(remote.participants) ? remote.participants : [],
+        events: Array.isArray(remote.events) ? remote.events : [],
+        attendanceSeeded: Boolean(remote.attendanceSeeded),
+      });
+      changed = true;
+    } else {
+      const local = db.sessions[idx];
+      const nextStatus = remote.status || local.status;
+      const remoteParts = Array.isArray(remote.participants) ? remote.participants : null;
+      const localPartsJson = JSON.stringify(local.participants || []);
+      const remotePartsJson = remoteParts ? JSON.stringify(remoteParts) : localPartsJson;
+      if (local.status !== nextStatus || localPartsJson !== remotePartsJson) {
+        db.sessions[idx] = {
+          ...local,
+          status: nextStatus,
+          participants: remoteParts || local.participants || [],
+        };
+        changed = true;
+      }
+    }
+  }
+
+  if (changed) saveData(db);
+  return changed;
+}
+
+export function subscribeDataSync(onChange) {
+  if (typeof onChange !== 'function') return () => {};
+  const handler = (ev) => {
+    if (ev.key === STORAGE_KEY) onChange();
+  };
+  window.addEventListener('storage', handler);
+  return () => window.removeEventListener('storage', handler);
+}
+
 export function addUser(user) {
   const db = getData();
   if (!db.users) db.users = [];

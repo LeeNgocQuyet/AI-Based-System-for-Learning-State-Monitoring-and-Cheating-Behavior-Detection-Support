@@ -3,10 +3,28 @@
  */
 
 import { renderShell } from './shell.js';
-import { getSession, getCourse, updateSession, seedAttendance, getRoster } from '../data.js';
+import {
+  getSession,
+  getCourse,
+  updateSession,
+  seedAttendance,
+  getRoster,
+  subscribeDataSync,
+  upsertSyncedClassSessions,
+} from '../data.js';
 import { esc, badge, btn, toast, initials } from '../ui.js';
 import { navigate, getParam } from '../router.js';
 import { mockCameraFrame, cameraTile } from './mock-camera.js';
+import { getCurrentUser } from '../auth.js';
+import {
+  connectTeacherLiveSocket,
+  endClassSessionOnBackend,
+  EVENT_LABELS_VI,
+  fetchClassSessionsFromBackend,
+  fetchEventEvidence,
+  fetchSessionEvents,
+  markEventReviewed,
+} from '../backend-client.js';
 
 let _rosterFilter = 'all';
 let _rosterQuery  = '';
@@ -106,6 +124,21 @@ function renderActiveSession(s, c) {
       ${_cameraExpanded ? 'Thu gọn danh sách' : 'Xem toàn bộ ' + prioritized.length + ' sinh viên'}
     </button>
   </div>` : ''}
+</section>
+
+<!-- Real Backend Events & Evidence -->
+<section class="card pad" style="margin-top:16px;margin-bottom:16px;border-left:4px solid var(--primary)">
+  <div class="section-heading-row">
+    <div>
+      <div class="eyebrow">DỮ LIỆU THẬT TỪ BACKEND &amp; AI</div>
+      <h2 class="section-title">Sự kiện &amp; ảnh bằng chứng trực tiếp</h2>
+      <p class="section-sub">Tự động cập nhật từ camera AI và trình duyệt của sinh viên đã tham gia phiên này.</p>
+    </div>
+    <button type="button" class="btn secondary btn-sm" id="btn-refresh-session-events">↻ Làm mới</button>
+  </div>
+  <div id="backend-session-live-events" style="margin-top:10px">
+    <div style="font-size:13px;color:var(--muted)">Đang kiểm tra dữ liệu máy chủ…</div>
+  </div>
 </section>
 
 <!-- Evidence Gallery -->
@@ -326,8 +359,8 @@ function statsFor(s) {
   };
 }
 
-function statusCls(s)   { return { stable:'status-stable', attention:'status-attention', technical:'status-technical', absent:'status-absent' }[s] || 'status-absent'; }
-function statusLabel(s) { return { stable:'Ổn định', attention:'Cần xem xét', technical:'Lỗi thiết bị', absent:'Chưa tham gia' }[s] || '—'; }
+function statusCls(s)   { return { stable:'status-stable', attention:'status-attention', technical:'status-technical', absent:'status-absent', left:'status-absent' }[s] || 'status-absent'; }
+function statusLabel(s) { return { stable:'Ổn định', attention:'Cần xem xét', technical:'Lỗi thiết bị', absent:'Chưa tham gia', left:'Đã rời phiên' }[s] || '—'; }
 
 export function setRosterFilter(f) { _rosterFilter = f; }
 export function setRosterQuery(q)  { _rosterQuery  = q; }
@@ -353,11 +386,187 @@ export function showEndSessionModal(sessionId) {
     if (e.target.id === 'end-session-overlay') modalRoot.innerHTML = '';
   });
 
-  document.getElementById('confirm-end-btn').addEventListener('click', () => {
-    updateSession(sessionId, { status: 'Đã kết thúc' });
-    modalRoot.innerHTML = '';
-    toast('Phiên đã được kết thúc.');
-    navigate('teacher-home');
+  document.getElementById('confirm-end-btn').addEventListener('click', async () => {
+    const btnEl = document.getElementById('confirm-end-btn');
+    if (btnEl) btnEl.disabled = true;
+    try {
+      await endClassSessionOnBackend(sessionId).catch(() => {});
+      updateSession(sessionId, { status: 'Đã kết thúc' });
+      modalRoot.innerHTML = '';
+      toast('Phiên đã được kết thúc.');
+      navigate('teacher-home');
+    } finally {
+      if (btnEl) btnEl.disabled = false;
+    }
   });
+}
+
+export function initTeacherSession(params = {}) {
+  const sessionId = params.sessionId || getParam('sessionId');
+  const user = getCurrentUser();
+  let active = true;
+  const rerender = () => {
+    if (active) navigate('teacher-session', { sessionId });
+  };
+
+  async function loadRealSessionEvents() {
+    const panel = document.getElementById('backend-session-live-events');
+    if (!panel) return;
+    if (!user || !user.backendConnected) {
+      panel.innerHTML = `<div class="notice info"><span>ℹ</span><span>Đang ở chế độ demo cục bộ. Đăng nhập tài khoản Backend để xem sự kiện AI và ảnh bằng chứng thật.</span></div>`;
+      return;
+    }
+
+    try {
+      const remote = await fetchClassSessionsFromBackend();
+      if (!active) return;
+      if (remote && upsertSyncedClassSessions(remote)) {
+        // Keep participant list synced without losing current view
+      }
+      const cls = (remote || []).find(r => r.id === sessionId);
+      const participants = (cls && Array.isArray(cls.participants) ? cls.participants : [])
+        .filter(p => p.backendSessionId);
+
+      if (!participants.length) {
+        panel.innerHTML = `<div class="notice info"><span>ℹ</span><span>Chưa có sinh viên nào kết nối Backend vào phiên này.</span></div>`;
+        return;
+      }
+
+      const eventGroups = await Promise.all(
+        participants.map(async (p) => {
+          try {
+            const evs = await fetchSessionEvents(p.backendSessionId);
+            return evs.map(ev => ({ ...ev, studentName: p.studentName, backendSessionId: p.backendSessionId }));
+          } catch (e) {
+            return [];
+          }
+        })
+      );
+      if (!active) return;
+
+      const allEvents = eventGroups
+        .flat()
+        .sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+
+      if (!allEvents.length) {
+        panel.innerHTML = `<div class="notice info"><span>ℹ</span><span>Đã có ${participants.length} sinh viên tham gia; chưa ghi nhận sự kiện bất thường nào.</span></div>`;
+        return;
+      }
+
+      panel.innerHTML = `
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr>
+              <th>Thời điểm</th><th>Sinh viên</th><th>Sự kiện</th><th>Mức độ</th><th>Ảnh bằng chứng</th><th>Duyệt</th><th></th>
+            </tr></thead>
+            <tbody>
+              ${allEvents.map(ev => `
+                <tr>
+                  <td>${new Date(ev.occurred_at).toLocaleTimeString('vi-VN')}</td>
+                  <td><strong>${esc(ev.studentName)}</strong></td>
+                  <td><strong>${esc(EVENT_LABELS_VI[ev.event_type] || ev.event_type)}</strong><div style="font-size:11.5px;color:var(--muted)">${esc(ev.message)}</div></td>
+                  <td>${badge(ev.severity, ev.severity === 'HIGH' ? 'b-red' : ev.severity === 'MEDIUM' ? 'b-amber' : 'b-blue')}</td>
+                  <td>${ev.metadata?.evidence?.evidence_id
+                    ? `<button type="button" class="link-btn btn-view-real-evidence" data-evidence-id="${esc(ev.metadata.evidence.evidence_id)}" data-bsid="${esc(ev.backendSessionId)}">Xem ảnh</button>`
+                    : '<span class="muted small">Không có</span>'}</td>
+                  <td>${ev.is_reviewed ? badge('Đã xem', 'b-green') : badge('Chưa xem', 'b-amber')}</td>
+                  <td>
+                    <button type="button" class="btn secondary btn-sm btn-review-real-ev"
+                            data-bsid="${esc(ev.backendSessionId)}"
+                            data-ev-id="${esc(ev.event_id)}"
+                            data-next="${ev.is_reviewed ? 'false' : 'true'}">
+                      ${ev.is_reviewed ? 'Bỏ đánh dấu' : '✓ Đã xem'}
+                    </button>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>`;
+
+      panel.querySelectorAll('.btn-view-real-evidence').forEach(b => {
+        b.addEventListener('click', () => openRealEvidenceModal(b.dataset.bsid, b.dataset.evidenceId));
+      });
+      panel.querySelectorAll('.btn-review-real-ev').forEach(b => {
+        b.addEventListener('click', async () => {
+          const next = b.dataset.next === 'true';
+          b.disabled = true;
+          try {
+            await markEventReviewed(b.dataset.bsid, b.dataset.evId, next);
+            toast(next ? 'Đã đánh dấu xem xét.' : 'Đã bỏ đánh dấu.');
+            await loadRealSessionEvents();
+          } catch (err) {
+            toast(`Lỗi: ${err.message}`);
+            b.disabled = false;
+          }
+        });
+      });
+    } catch (err) {
+      panel.innerHTML = `<div class="notice warn"><span>⚠</span><span>Không tải được sự kiện: ${esc(err.message)}</span></div>`;
+    }
+  }
+
+  document.getElementById('btn-refresh-session-events')?.addEventListener('click', loadRealSessionEvents);
+  loadRealSessionEvents();
+
+  const disconnectWs = user && user.backendConnected
+    ? connectTeacherLiveSocket({
+        onEvent: () => loadRealSessionEvents(),
+        onAlert: (ev) => {
+          const label = (ev && (EVENT_LABELS_VI[ev.event_type] || ev.event_type)) || 'Tín hiệu mới';
+          toast(`Tín hiệu mới: ${label}`);
+          loadRealSessionEvents();
+        },
+      })
+    : () => {};
+
+  const unsubSync = subscribeDataSync(rerender);
+  const pollTimer = setInterval(async () => {
+    const remote = await fetchClassSessionsFromBackend();
+    if (active && remote && upsertSyncedClassSessions(remote)) {
+      rerender();
+    } else if (active) {
+      loadRealSessionEvents();
+    }
+  }, 4000);
+
+  window.__edufocus_teacher_cleanup = () => {
+    active = false;
+    disconnectWs();
+    unsubSync();
+    clearInterval(pollTimer);
+  };
+}
+
+async function openRealEvidenceModal(backendSessionId, evidenceId) {
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+  modalRoot.innerHTML = `
+    <div class="overlay" id="real-evidence-overlay">
+      <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
+        <h3>Ảnh bằng chứng</h3>
+        <p>Ảnh webcam được chụp tại thời điểm hệ thống ghi nhận sự kiện.</p>
+        <div id="real-evidence-content" style="min-height:180px;display:flex;align-items:center;justify-content:center">Đang tải ảnh…</div>
+        <div class="modal-actions"><button class="btn secondary" id="close-real-evidence">Đóng</button></div>
+      </div>
+    </div>`;
+  document.getElementById('real-evidence-overlay')?.addEventListener('click', e => {
+    if (e.target.id === 'real-evidence-overlay') modalRoot.innerHTML = '';
+  });
+  document.getElementById('close-real-evidence')?.addEventListener('click', () => {
+    modalRoot.innerHTML = '';
+  });
+
+  try {
+    const blob = await fetchEventEvidence(backendSessionId, evidenceId);
+    const url = URL.createObjectURL(blob);
+    const box = document.getElementById('real-evidence-content');
+    if (box) {
+      box.innerHTML = `<img src="${url}" alt="Ảnh bằng chứng webcam" style="max-width:100%;max-height:70vh;border-radius:12px">`;
+    }
+  } catch (err) {
+    const box = document.getElementById('real-evidence-content');
+    if (box) box.innerHTML = `<div class="notice warn">${esc(err.message)}</div>`;
+  }
 }
 

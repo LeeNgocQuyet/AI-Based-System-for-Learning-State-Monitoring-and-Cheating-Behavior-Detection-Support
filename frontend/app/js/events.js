@@ -48,10 +48,17 @@ export function initVisibilityTracking(sessionId, onBrowserSignal = null) {
       // Sync canonical TAB_HIDDEN with measured duration_ms to Backend
       sendBrowserEventToBackend(sessionId, 'tab_hidden', duration, {
         visibility_state: 'hidden_to_visible',
-      }).catch(() => {});
-      if (typeof onBrowserSignal === 'function') {
-        onBrowserSignal('TAB_HIDDEN', duration);
-      }
+      })
+        .then((evData) => {
+          if (typeof onBrowserSignal === 'function') {
+            onBrowserSignal('TAB_HIDDEN', duration, evData);
+          }
+        })
+        .catch(() => {
+          if (typeof onBrowserSignal === 'function') {
+            onBrowserSignal('TAB_HIDDEN', duration, null);
+          }
+        });
     }
   }
 
@@ -86,7 +93,22 @@ export function appendBackendEvent(sessionId, backendEv) {
     }),
     label: EVENT_LABELS_VI[backendEv.event_type] || backendEv.event_type,
     description: backendEv.message || '',
+    evidenceId: backendEv.metadata?.evidence?.evidence_id || null,
   });
+}
+
+export function attachEvidenceToEvent(sessionId, eventId, evidenceId) {
+  if (!sessionId || !eventId || !evidenceId) return;
+  const key = EV_PREFIX + sessionId;
+  try {
+    const existing = JSON.parse(sessionStorage.getItem(key) || '[]');
+    const event = existing.find(item => item.eventId === eventId);
+    if (!event) return;
+    event.evidenceId = evidenceId;
+    sessionStorage.setItem(key, JSON.stringify(existing));
+  } catch (e) {
+    console.warn('attachEvidenceToEvent error', e);
+  }
 }
 
 export function getSessionEvents(sessionId) {

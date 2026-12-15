@@ -79,7 +79,15 @@ class TestDraftContractAdapter:
         )
         assert res3.status_code == 409
 
-    def test_draft_exam_and_browser_events(self, test_context):
+    def test_draft_exam_and_browser_events(self, test_context, monkeypatch):
+        from types import SimpleNamespace
+        import app.services.event_service as event_service
+
+        monkeypatch.setattr(
+            event_service,
+            "settings",
+            SimpleNamespace(enable_phone_detection=True),
+        )
         client = test_context["client"]
         s_res = client.post(
             "/api/v1/sessions",
@@ -104,6 +112,21 @@ class TestDraftContractAdapter:
         assert exam_res.json()["data"]["event_type"] == "MULTIPLE_FACES_DETECTED"
         assert exam_res.json()["data"]["source"] == "AI_EXAM"
 
+        # PHONE_DETECTED in EXAM -> AI_EXAM + PHONE_DETECTED
+        phone_res = client.post(
+            f"/api/v1/sessions/{session_id}/events/draft",
+            json=_draft_payload(
+                session_id=session_id,
+                event_id="evt-phone-001",
+                event_type="PHONE_DETECTED",
+                source="webcam",
+            ),
+            headers={"Authorization": f"Bearer {test_context['ai_exam_token']}"},
+        )
+        assert phone_res.status_code == 201
+        assert phone_res.json()["data"]["event_type"] == "PHONE_DETECTED"
+        assert phone_res.json()["data"]["source"] == "AI_EXAM"
+
         # TAB_HIDDEN from browser -> BROWSER + TAB_HIDDEN
         tab_res = client.post(
             f"/api/v1/sessions/{session_id}/events/draft",
@@ -118,6 +141,29 @@ class TestDraftContractAdapter:
         assert tab_res.status_code == 201
         assert tab_res.json()["data"]["event_type"] == "TAB_HIDDEN"
         assert tab_res.json()["data"]["source"] == "BROWSER"
+
+    def test_draft_head_nod_adapts_to_learning_event(self, test_context):
+        client = test_context["client"]
+        s_res = client.post(
+            "/api/v1/sessions",
+            json={"session_type": "LEARNING"},
+            headers={"Authorization": f"Bearer {test_context['learner_a_token']}"},
+        )
+        session_id = s_res.json()["data"]["session_id"]
+
+        response = client.post(
+            f"/api/v1/sessions/{session_id}/events/draft",
+            json=_draft_payload(
+                session_id=session_id,
+                event_id="evt-nod-001",
+                event_type="HEAD_NOD",
+                source="webcam",
+            ),
+            headers={"Authorization": f"Bearer {test_context['ai_learning_token']}"},
+        )
+        assert response.status_code == 201
+        assert response.json()["data"]["event_type"] == "HEAD_NOD_DETECTED"
+        assert response.json()["data"]["source"] == "AI_LEARNING"
 
     def test_draft_rejects_mismatched_uuid_session_id(self, test_context):
         client = test_context["client"]

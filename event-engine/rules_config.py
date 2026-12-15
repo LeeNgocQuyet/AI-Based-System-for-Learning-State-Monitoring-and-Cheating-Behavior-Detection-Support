@@ -7,6 +7,7 @@ class TemporalRuleConfig:
     onset_sec: float      # Thời gian duy trì tối thiểu để xác nhận sự kiện
     offset_sec: float     # Thời gian ổn định trở lại để đóng sự kiện
     cooldown_sec: float   # Thời gian nghỉ sau khi đóng sự kiện
+    pending_grace_sec: float = 0.0  # Chịu đựng mất tín hiệu thoáng qua trong lúc PENDING
 
 
 @dataclass
@@ -57,6 +58,14 @@ class EngineConfig:
             cooldown_sec=5.0,
         )
     )
+    head_nod: TemporalRuleConfig = field(
+        default_factory=lambda: TemporalRuleConfig(
+            event_type="HEAD_NOD",
+            onset_sec=1.2,
+            offset_sec=1.5,
+            cooldown_sec=5.0,
+        )
+    )
     face_not_detected: TemporalRuleConfig = field(
         default_factory=lambda: TemporalRuleConfig(
             event_type="FACE_NOT_DETECTED",
@@ -73,11 +82,46 @@ class EngineConfig:
             cooldown_sec=5.0,
         )
     )
+    phone_detected: TemporalRuleConfig = field(
+        default_factory=lambda: TemporalRuleConfig(
+            event_type="PHONE_DETECTED",
+            onset_sec=1.0,
+            offset_sec=1.0,
+            cooldown_sec=5.0,
+        )
+    )
 
     @classmethod
     def for_live_webcam(cls, inner_lip_mar: bool = True) -> "EngineConfig":
         """Tạo cấu hình tối ưu cho cảnh báo trực tiếp từ webcam (phát tại onset + khớp thang MAR môi trong)."""
-        cfg = cls(emit_on_onset=True)
+        cfg = cls(
+            emit_on_onset=True,
+            head_turned=TemporalRuleConfig(
+                event_type="HEAD_TURNED",
+                onset_sec=3.0,
+                offset_sec=1.5,
+                cooldown_sec=5.0,
+            ),
+            face_not_detected=TemporalRuleConfig(
+                event_type="FACE_NOT_DETECTED",
+                onset_sec=2.0,
+                offset_sec=1.5,
+                cooldown_sec=5.0,
+            ),
+            multiple_faces=TemporalRuleConfig(
+                event_type="MULTIPLE_FACES",
+                onset_sec=1.5,
+                offset_sec=1.5,
+                cooldown_sec=5.0,
+            ),
+            phone_detected=TemporalRuleConfig(
+                event_type="PHONE_DETECTED",
+                onset_sec=0.7,
+                offset_sec=1.0,
+                cooldown_sec=5.0,
+                pending_grace_sec=0.45,
+            ),
+        )
         if inner_lip_mar:
             cfg.mar_onset_threshold = 0.18
             cfg.mar_offset_threshold = 0.10

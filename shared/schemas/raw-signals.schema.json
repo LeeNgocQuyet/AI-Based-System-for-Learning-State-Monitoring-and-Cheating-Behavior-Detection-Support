@@ -104,6 +104,20 @@
               "type": "null"
             }
           ]
+        },
+        "phone_detected": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "phone_confidence": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
         }
       },
       "required": [

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+from app.models import InstructorSessionAccess
+
 
 def create_session(ctx):
     response = ctx["client"].post(
@@ -251,3 +253,103 @@ def test_phone_detection_is_disabled_by_default(test_context):
         headers={"Authorization": f"Bearer {ctx['ai_exam_token']}"},
     )
     assert blocked.status_code == 403
+
+
+def test_learner_uploads_and_instructor_views_event_evidence(test_context, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import app.api.v1.evidence as evidence_api
+
+    monkeypatch.setattr(
+        evidence_api,
+        "settings",
+        SimpleNamespace(evidence_dir=tmp_path, evidence_max_bytes=2_097_152),
+    )
+    ctx = test_context
+    response = ctx["client"].post(
+        "/api/v1/sessions",
+        json={"session_type": "EXAM"},
+        headers={"Authorization": f"Bearer {ctx['learner_a_token']}"},
+    )
+    session_id = response.json()["data"]["session_id"]
+    event_payload = {
+        "event_id": str(uuid4()),
+        "schema_version": "1.0.0",
+        "session_id": session_id,
+        "event_type": "FACE_NOT_DETECTED",
+        "occurred_at": __import__("datetime").datetime.now(
+            __import__("datetime").timezone.utc
+        ).isoformat().replace("+00:00", "Z"),
+        "source": "AI_EXAM",
+        "confidence": 0.93,
+        "metadata": {"face_count": 0},
+    }
+    event_response = ctx["client"].post(
+        f"/api/v1/sessions/{session_id}/events",
+        json=event_payload,
+        headers={"Authorization": f"Bearer {ctx['ai_exam_token']}"},
+    )
+    assert event_response.status_code == 201, event_response.text
+    event_id = event_response.json()["data"]["event_id"]
+
+    upload = ctx["client"].post(
+        f"/api/v1/sessions/{session_id}/events/{event_id}/evidence",
+        files={"file": ("frame.jpg", b"\xff\xd8test-jpeg\xff\xd9", "image/jpeg")},
+        headers={"Authorization": f"Bearer {ctx['learner_a_token']}"},
+    )
+    assert upload.status_code == 201, upload.text
+    evidence = upload.json()["data"]
+    assert evidence["event_id"] == event_id
+    assert evidence["mime_type"] == "image/jpeg"
+
+    ctx["db"].add(InstructorSessionAccess(
+        instructor_id=ctx["instructor"].user_id,
+        session_id=__import__("uuid").UUID(session_id),
+    ))
+    ctx["db"].commit()
+
+    download = ctx["client"].get(
+        f"/api/v1/sessions/{session_id}/evidence/{evidence['evidence_id']}",
+        headers={"Authorization": f"Bearer {ctx['instructor_token']}"},
+    )
+    assert download.status_code == 200
+    assert download.content == b"\xff\xd8test-jpeg\xff\xd9"
+
+    event_list = ctx["client"].get(
+        f"/api/v1/sessions/{session_id}/events",
+        headers={"Authorization": f"Bearer {ctx['instructor_token']}"},
+    )
+    assert event_list.status_code == 200
+    assert event_list.json()["data"][0]["metadata"]["evidence"]["evidence_id"] == evidence["evidence_id"]
+
+
+def test_learner_uploads_evidence_for_tab_hidden_in_exam(test_context, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import app.api.v1.evidence as evidence_api
+
+    monkeypatch.setattr(
+        evidence_api,
+        "settings",
+        SimpleNamespace(evidence_dir=tmp_path, evidence_max_bytes=2_097_152),
+    )
+    ctx = test_context
+    response = ctx["client"].post(
+        "/api/v1/sessions",
+        json={"session_type": "EXAM"},
+        headers={"Authorization": f"Bearer {ctx['learner_a_token']}"},
+    )
+    session_id = response.json()["data"]["session_id"]
+    tab_res = ctx["client"].post(
+        f"/api/v1/sessions/{session_id}/events",
+        json=browser_payload(session_id),
+        headers={"Authorization": f"Bearer {ctx['learner_a_token']}"},
+    )
+    assert tab_res.status_code == 201
+    event_id = tab_res.json()["data"]["event_id"]
+
+    upload = ctx["client"].post(
+        f"/api/v1/sessions/{session_id}/events/{event_id}/evidence",
+        files={"file": ("tab-return.jpg", b"\xff\xd8tab-jpeg\xff\xd9", "image/jpeg")},
+        headers={"Authorization": f"Bearer {ctx['learner_a_token']}"},
+    )
+    assert upload.status_code == 201, upload.text
+    assert upload.json()["data"]["event_id"] == event_id

@@ -43,11 +43,11 @@ export function renderLogin() {
       <button class="link-btn" data-route="register">Đăng ký sinh viên</button>
     </div>
     <div class="demo-box">
-      <strong>Tài khoản Backend API (seed_demo.py)</strong><br>
+      <strong>Tài khoản chính (Backend API + AI + Realtime)</strong><br>
       Giảng viên: <b>instructor.demo@example.edu</b> / DemoInstructorPassword123!<br>
       Sinh viên: <b>learner.one@example.edu</b> / DemoLearnerPassword123!<br>
-      <div style="margin-top:6px;padding-top:6px;border-top:1px dashed #d5e0d7">
-        <strong>Tài khoản Demo ngoại tuyến</strong><br>
+      <div style="margin-top:6px;padding-top:6px;border-top:1px dashed #d5e0d7;font-size:11.5px;color:var(--muted)">
+        <strong>Chế độ ngoại tuyến (chỉ UI cục bộ, không chạy AI/đồng bộ):</strong><br>
         GV: <b>teacher@demo.test</b> / 12345678 · SV: <b>student@demo.test</b> / 12345678
       </div>
       <button type="button" class="link-btn" data-action="reset-demo" style="margin-top:4px">Đặt lại dữ liệu demo</button>

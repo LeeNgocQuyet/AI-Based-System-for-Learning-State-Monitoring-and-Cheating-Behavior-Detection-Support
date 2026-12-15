@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 try:
     from dotenv import load_dotenv
-    load_dotenv()
+    load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 except ImportError:
     pass
 
@@ -40,6 +41,8 @@ class Settings:
     service_token_minutes: int = int(os.getenv("SERVICE_TOKEN_MINUTES", "60"))
     alert_cooldown_seconds: int = int(os.getenv("ALERT_COOLDOWN_SECONDS", "15"))
     enable_phone_detection: bool = os.getenv("ENABLE_PHONE_DETECTION", "false").lower() == "true"
+    evidence_dir: Path = Path(os.getenv("EVIDENCE_DIR", "data/evidence"))
+    evidence_max_bytes: int = int(os.getenv("EVIDENCE_MAX_BYTES", "2097152"))
     auto_grant_demo_instructors: bool = os.getenv("AUTO_GRANT_DEMO_INSTRUCTORS", "false").lower() == "true"
     cors_origins: tuple[str, ...] = tuple(
         origin.strip() for origin in os.getenv("CORS_ORIGINS", DEFAULT_CORS_ORIGINS).split(",") if origin.strip()
@@ -52,6 +55,8 @@ settings = Settings()
 def validate_settings() -> None:
     if settings.alert_cooldown_seconds < 0:
         raise RuntimeError("ALERT_COOLDOWN_SECONDS must be zero or greater")
+    if settings.evidence_max_bytes <= 0:
+        raise RuntimeError("EVIDENCE_MAX_BYTES must be greater than zero")
     is_prod = settings.environment.lower() in {"production", "prod"}
     if is_prod:
         raw_secret = os.getenv("JWT_SECRET", "").strip()

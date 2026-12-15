@@ -81,6 +81,11 @@ const ALERT_COPY = Object.freeze({
     shortB: 'Ghi nhận > 1 khuôn mặt trong khung hình (> 2.5s)',
     detailB: 'Nếu chỉ có người đi ngang qua phía sau, bạn có thể gắn nhãn phản hồi để giảng viên đối chiếu.',
   },
+  PHONE_DETECTED: {
+    rawA: 'Cảnh báo: Phát hiện điện thoại!',
+    shortB: 'Vật thể giống điện thoại trong khung hình — Hỗ trợ xem xét',
+    detailB: 'Mô hình nhận diện vật thể ghi nhận vật thể giống điện thoại. Tín hiệu được gửi kèm ảnh chụp để giảng viên kiểm tra ngữ cảnh.',
+  },
 });
 
 export const PILOT_5MIN_SCRIPT = Object.freeze([

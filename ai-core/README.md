@@ -42,6 +42,24 @@ Clip có 30 frame. Mỗi frame dự kiến cho `face_count=0`, `quality=degraded
 
 - **Cầu nối trực tiếp sang Event Engine & Backend (`T19`):** `live_bridge.py` truyền từng bản ghi từ AI Core sang `RulesEngineV1`, ánh xạ sự kiện `0.1.0-draft` sang contract `EventIngest 1.0.0` (`AI_LEARNING` hoặc `AI_EXAM`) và gửi tới `POST /api/v1/sessions/{session_id}/events` (hỗ trợ `--dry-run` khi thử cục bộ và `--inner-lip-mar-preset` khớp thang đo môi trong).
 
+Luồng webcam hiện có các rule nhắm mắt kéo dài/buồn ngủ, ngáp, gật/cúi đầu, lệch hướng, thiếu/multiple faces và điện thoại (chỉ phiên thi). Detector điện thoại dùng model ONNX YOLO11 nano COCO có sẵn tại `models/yolo11n.onnx`; kết quả là tín hiệu hỗ trợ xem xét, không chứng minh gian lận.
+
+### Chạy AI cùng frontend
+
+```powershell
+& .ai-venv\Scripts\python.exe ai-core/download_models.py
+$learning = python backend/scripts/issue_service_token.py --service ai-learning --minutes 240
+$exam = python backend/scripts/issue_service_token.py --service ai-exam --minutes 240
+& .ai-venv\Scripts\python.exe ai-core/ai_server.py `
+  --face-model ai-core/models/face_landmarker.task `
+  --object-model ai-core/models/yolo11n.onnx `
+  --learning-token $learning `
+  --exam-token $exam
+python frontend/serve.py
+```
+
+Mở `http://localhost:8080`, đăng nhập sinh viên, bật camera và tham gia phiên. Frontend gửi frame tới `http://localhost:8010`; AI Core gửi event hợp lệ tới Backend và UI tự chụp frame khi cảnh báo.
+
 ```powershell
 & $p ai-core/live_bridge.py --camera 0 --max-frames 150 --model $model --session-id "550e8400-e29b-41d4-a716-446655440000" --session-type LEARNING --inner-lip-mar-preset --dry-run --backend-events-out "$work/backend-events.jsonl"
 ```

@@ -7,6 +7,8 @@ import { getCourse, getSessions, getActiveSession, getRoster, createSession } fr
 import { esc, badge, btn, toast, initials } from '../ui.js';
 import { recentSessionsTable } from './teacher-home.js';
 import { navigate, getParam } from '../router.js';
+import { getCurrentUser } from '../auth.js';
+import { publishClassSessionToBackend } from '../backend-client.js';
 
 let _openSessionModal = null;
 
@@ -146,7 +148,7 @@ export function showOpenSessionModal(courseId) {
   });
 
   // Confirm
-  document.getElementById('confirm-open-session').addEventListener('click', () => {
+  document.getElementById('confirm-open-session').addEventListener('click', async () => {
     const title    = document.getElementById('session-title').value.trim();
     const duration = parseInt(document.getElementById('session-duration').value) || 90;
     const errEl    = document.getElementById('session-modal-error');
@@ -154,6 +156,10 @@ export function showOpenSessionModal(courseId) {
     errEl.classList.add('hidden');
 
     const session = createSession(courseId, selectedType, title, duration);
+    const user = getCurrentUser();
+    if (user && user.backendConnected) {
+      await publishClassSessionToBackend(session, user.name);
+    }
     modalRoot.innerHTML = '';
     toast('Đã mở phiên: ' + title);
     navigate('teacher-session', { sessionId: session.id });

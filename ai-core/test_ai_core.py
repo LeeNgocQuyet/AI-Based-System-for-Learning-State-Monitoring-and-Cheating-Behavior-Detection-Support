@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import numpy as np
 from pathlib import Path
 import site
 import subprocess
@@ -27,6 +28,8 @@ import extract_t22_signals  # noqa: E402
 import live_bridge  # noqa: E402
 from package_demo import write_blank_clip  # noqa: E402
 import raw_signals  # noqa: E402
+from rules_config import EngineConfig  # noqa: E402
+from state_machine import RulesEngineV1  # noqa: E402
 
 try:
     from jsonschema import Draft202012Validator, FormatChecker
@@ -53,9 +56,11 @@ BACKEND_ALLOWED_KEYS = {
 BACKEND_EXPECTED_SOURCES = {
     "EYES_CLOSED_LONG": {"AI_LEARNING"},
     "YAWN_DETECTED": {"AI_LEARNING"},
+    "HEAD_NOD_DETECTED": {"AI_LEARNING"},
     "LOOK_AWAY_DETECTED": {"AI_LEARNING", "AI_EXAM"},
     "FACE_NOT_DETECTED": {"AI_LEARNING", "AI_EXAM"},
     "MULTIPLE_FACES_DETECTED": {"AI_EXAM"},
+    "PHONE_DETECTED": {"AI_EXAM"},
 }
 
 
@@ -127,6 +132,256 @@ def make_synthetic_stream(session_id: str = "550e8400-e29b-41d4-a716-44665544000
 
 
 class TestAICoreAndIntegrations(unittest.TestCase):
+    def test_phone_detector_decodes_coco_phone_class(self) -> None:
+        class FakeNet:
+            def setInput(self, blob: Any) -> None:
+                self.blob = blob
+
+            def forward(self) -> Any:
+                output = np.zeros((1, 8400, 85), dtype=np.float32)
+                output[0, 0, :5] = (320, 320, 80, 120, 1.0)
+                output[0, 0, 5 + raw_signals.PHONE_CLASS_ID] = 2.4
+                return output
+
+        detector = raw_signals.PhoneDetector.__new__(raw_signals.PhoneDetector)
+        detector.net = FakeNet()
+        detector.confidence_threshold = 0.25
+        detector.input_size = (640, 640)
+        detected, confidence = detector.detect(np.zeros((480, 640, 3), dtype=np.uint8))
+
+        self.assertTrue(detected)
+        self.assertAlmostEqual(confidence, 0.6703, places=4)
+
+    def test_phone_detector_decodes_yolo11_output_layout(self) -> None:
+        class FakeNet:
+            def setInput(self, blob: Any) -> None:
+                self.blob = blob
+
+            def forward(self) -> Any:
+                output = np.zeros((1, 84, 8400), dtype=np.float32)
+                output[0, :4, 0] = (320, 320, 80, 120)
+                output[0, 4 + raw_signals.PHONE_CLASS_ID, 0] = 2.4
+                return output
+
+        detector = raw_signals.PhoneDetector.__new__(raw_signals.PhoneDetector)
+        detector.net = FakeNet()
+        detector.confidence_threshold = 0.25
+        detector.input_size = (640, 640)
+        detected, confidence = detector.detect(np.zeros((480, 640, 3), dtype=np.uint8))
+
+        self.assertTrue(detected)
+        self.assertAlmostEqual(confidence, 0.9168, places=4)
+
+    def test_phone_detector_preserves_yolo11_probabilities_without_double_sigmoid(self) -> None:
+        class FakeProbNet:
+            def setInput(self, blob: Any) -> None:
+                self.blob = blob
+
+            def forward(self) -> Any:
+                output = np.full((1, 84, 8400), 1e-6, dtype=np.float32)
+                output[0, :4, 0] = (320, 320, 80, 120)
+                output[0, 4 + raw_signals.PHONE_CLASS_ID, 0] = 0.82
+                # Background anchor with tiny score where cell phone is slightly higher than others
+                output[0, :4, 1] = (100, 100, 40, 40)
+                output[0, 4 + raw_signals.PHONE_CLASS_ID, 1] = 2e-5
+                return output
+
+        detector = raw_signals.PhoneDetector.__new__(raw_signals.PhoneDetector)
+        detector.net = FakeProbNet()
+        detector.confidence_threshold = 0.28
+        detector.input_size = (640, 640)
+        detected, confidence = detector.detect(np.zeros((480, 640, 3), dtype=np.uint8))
+
+        self.assertTrue(detected)
+        self.assertAlmostEqual(confidence, 0.82, places=4)
+
+        class FakeEmptyProbNet:
+            def setInput(self, blob: Any) -> None:
+                self.blob = blob
+
+            def forward(self) -> Any:
+                output = np.full((1, 84, 8400), 1e-6, dtype=np.float32)
+                output[0, :4, 0] = (100, 100, 40, 40)
+                output[0, 4 + raw_signals.PHONE_CLASS_ID, 0] = 5e-5
+                return output
+
+        detector.net = FakeEmptyProbNet()
+        detected_empty, conf_empty = detector.detect(np.zeros((480, 640, 3), dtype=np.uint8))
+        self.assertFalse(detected_empty)
+        self.assertIsNone(conf_empty)
+
+    def test_ai_server_cors_and_sequential_sessions(self) -> None:
+        face_model = REPO_ROOT / "ai-core" / "models" / "face_landmarker.task"
+        object_model = REPO_ROOT / "ai-core" / "models" / "yolo11n.onnx"
+        if not face_model.is_file() or not object_model.is_file():
+            self.skipTest("Local AI models not present")
+
+        import ai_server
+        import cv2
+        from urllib import request as urllib_request
+
+        class MockBackendHandler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({
+                    "data": {
+                        "session_id": "550e8400-e29b-41d4-a716-446655440000",
+                        "session_type": "EXAM",
+                        "status": "ACTIVE",
+                    }
+                }).encode("utf-8"))
+
+            def log_message(self, fmt: str, *args: Any) -> None:
+                return
+
+        backend_server = HTTPServer(("127.0.0.1", 0), MockBackendHandler)
+        backend_thread = Thread(target=backend_server.serve_forever, daemon=True)
+        backend_thread.start()
+
+        args = ai_server.parse_args([
+            "--host", "127.0.0.1",
+            "--port", "0",
+            "--face-model", str(face_model),
+            "--object-model", str(object_model),
+            "--backend-url", f"http://127.0.0.1:{backend_server.server_port}",
+            "--learning-token", "learn-tok",
+            "--exam-token", "exam-tok",
+        ])
+        ai_httpd = ai_server.create_server(args)
+        ai_thread = Thread(target=ai_httpd.serve_forever, daemon=True)
+        ai_thread.start()
+
+        ok, buf = cv2.imencode(".jpg", np.zeros((120, 160, 3), dtype=np.uint8))
+        self.assertTrue(ok)
+        jpeg_bytes = buf.tobytes()
+
+        try:
+            base = f"http://127.0.0.1:{ai_httpd.server_port}"
+            for origin in ("http://127.0.0.1:8080", "http://localhost:3000"):
+                req = urllib_request.Request(
+                    f"{base}/sessions",
+                    data=json.dumps({
+                        "session_id": "550e8400-e29b-41d4-a716-446655440000",
+                        "access_token": "user-tok",
+                    }).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "Origin": origin},
+                    method="POST",
+                )
+                with urllib_request.urlopen(req, timeout=5) as resp:
+                    self.assertEqual(resp.status, 201)
+                    self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"), origin)
+                    ai_session_id = json.loads(resp.read().decode("utf-8"))["ai_session_id"]
+
+                for _ in range(2):
+                    frame_req = urllib_request.Request(
+                        f"{base}/frames/{ai_session_id}",
+                        data=jpeg_bytes,
+                        headers={"Content-Type": "image/jpeg", "Origin": origin},
+                        method="POST",
+                    )
+                    with urllib_request.urlopen(frame_req, timeout=10) as fresp:
+                        self.assertEqual(fresp.status, 200)
+                        payload = json.loads(fresp.read().decode("utf-8"))
+                        self.assertEqual(payload["face_count"], 0)
+                        self.assertFalse(payload["phone_detected"])
+
+                del_req = urllib_request.Request(f"{base}/sessions/{ai_session_id}", method="DELETE")
+                with urllib_request.urlopen(del_req, timeout=5) as dresp:
+                    self.assertEqual(dresp.status, 200)
+        finally:
+            ai_httpd.shutdown()
+            ai_httpd.server_close()
+            backend_server.shutdown()
+            backend_server.server_close()
+
+    def test_phone_rule_emits_exam_event_with_backend_mapping(self) -> None:
+        base_time = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        records = []
+        for sequence in range(16):
+            detected = sequence < 10
+            records.append({
+                "schema_version": "0.1.0-draft",
+                "schema_status": "DRAFT",
+                "is_synthetic": True,
+                "session_id": "550e8400-e29b-41d4-a716-446655440000",
+                "source_id": "synthetic-cam",
+                "timestamp": (
+                    base_time + timedelta(milliseconds=sequence * 250)
+                ).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                "source": "video",
+                "sequence": sequence,
+                "offset_ms": sequence * 250,
+                "quality": "ok",
+                "measurements": {
+                    "face_count": 1,
+                    "eye_aspect_ratio_left": 0.30,
+                    "eye_aspect_ratio_right": 0.30,
+                    "mouth_aspect_ratio": 0.03,
+                    "head_pose_deg": {"yaw": 0.0, "pitch": 0.0, "roll": 0.0},
+                    "phone_detected": detected,
+                    "phone_confidence": 0.91 if detected else None,
+                },
+            })
+
+        engine = RulesEngineV1(config=EngineConfig(), validate_schemas=True)
+        events = engine.process_stream(records)
+        phone_events = [event for event in events if event["event_type"] == "PHONE_DETECTED"]
+        self.assertEqual(len(phone_events), 1)
+        self.assertEqual(phone_events[0]["duration_ms"], 2250)
+
+        payload = live_bridge.adapt_event_for_backend(
+            phone_events[0],
+            "550e8400-e29b-41d4-a716-446655440000",
+            "EXAM",
+        )
+        self.assertIsNotNone(payload)
+        self.assertEqual(payload["event_type"], "PHONE_DETECTED")
+        self.assertEqual(payload["source"], "AI_EXAM")
+        self.assertEqual(payload["confidence"], None)
+        self.assertEqual(payload["metadata"]["evidence"]["phone_confidence"], 0.91)
+
+    def test_head_nod_rule_emits_learning_event(self) -> None:
+        base_time = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        records = []
+        for sequence in range(18):
+            pitch = 24.0 if sequence in {2, 4, 6, 8, 10, 12} else 0.0
+            records.append({
+                "schema_version": "0.1.0-draft",
+                "schema_status": "DRAFT",
+                "is_synthetic": True,
+                "session_id": "550e8400-e29b-41d4-a716-446655440000",
+                "source_id": "synthetic-cam",
+                "timestamp": (
+                    base_time + timedelta(milliseconds=sequence * 250)
+                ).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                "source": "video",
+                "sequence": sequence,
+                "offset_ms": sequence * 250,
+                "quality": "ok",
+                "measurements": {
+                    "face_count": 1,
+                    "eye_aspect_ratio_left": 0.30,
+                    "eye_aspect_ratio_right": 0.30,
+                    "mouth_aspect_ratio": 0.03,
+                    "head_pose_deg": {"yaw": 0.0, "pitch": pitch, "roll": 0.0},
+                },
+            })
+
+        engine = RulesEngineV1(config=EngineConfig(), validate_schemas=True)
+        events = engine.process_stream(records)
+        nod_events = [event for event in events if event["event_type"] == "HEAD_NOD"]
+        self.assertEqual(len(nod_events), 1)
+        payload = live_bridge.adapt_event_for_backend(
+            nod_events[0],
+            "550e8400-e29b-41d4-a716-446655440000",
+            "LEARNING",
+        )
+        self.assertIsNotNone(payload)
+        self.assertEqual(payload["event_type"], "HEAD_NOD_DETECTED")
+        self.assertEqual(payload["source"], "AI_LEARNING")
+
     def test_raw_signals_cli_argument_validation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

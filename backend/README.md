@@ -131,6 +131,10 @@ Mặc định local demo là 15 giây, cấu hình bằng `ALERT_COOLDOWN_SECOND
 - `reviewed_count`: số sự kiện đã được đánh dấu xem xét.
 - `first_event_at`, `last_event_at`: mốc thời gian sự kiện đầu tiên và cuối cùng.
 
+### 3.5. Ảnh bằng chứng webcam
+
+Frontend chụp một frame JPEG tối đa 2 MB khi nhận cảnh báo AI và upload tới `POST /api/v1/sessions/{session_id}/events/{event_id}/evidence`. Sinh viên chỉ upload cho phiên/sự kiện của mình; giảng viên có grant mới tải ảnh qua `GET /api/v1/sessions/{session_id}/evidence/{evidence_id}`. File được lưu trong volume `evidence_data` và metadata evidence được gắn vào event.
+
 ### 3.5. Giới hạn MVP
 WebSocket manager và cooldown state chạy trong memory của một API process; MVP chạy một Uvicorn worker. Event vẫn bền vững trong PostgreSQL. Sau reconnect, Frontend dùng REST `GET /sessions/{id}/events` để truy hồi. Khi scale nhiều worker/container, cần Redis Pub/Sub hoặc bộ điều phối dùng chung.
 

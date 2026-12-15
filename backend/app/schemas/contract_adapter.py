@@ -16,8 +16,10 @@ class DraftEventType(str, Enum):
     EYES_CLOSED = "EYES_CLOSED"
     MOUTH_OPEN = "MOUTH_OPEN"
     HEAD_TURNED = "HEAD_TURNED"
+    HEAD_NOD = "HEAD_NOD"
     FACE_NOT_DETECTED = "FACE_NOT_DETECTED"
     MULTIPLE_FACES = "MULTIPLE_FACES"
+    PHONE_DETECTED = "PHONE_DETECTED"
     TAB_HIDDEN = "TAB_HIDDEN"
 
 
@@ -32,6 +34,7 @@ class DraftEvidence(BaseModel):
 
     first_sequence: int = Field(ge=0)
     last_sequence: int = Field(ge=0)
+    phone_confidence: float | None = Field(default=None, ge=0, le=1)
 
 
 class DraftEventPayload(BaseModel):
@@ -70,8 +73,10 @@ DRAFT_TO_V1_EVENT_TYPE: dict[DraftEventType, EventTypeValue] = {
     DraftEventType.EYES_CLOSED: EventTypeValue.EYES_CLOSED_LONG,
     DraftEventType.MOUTH_OPEN: EventTypeValue.YAWN_DETECTED,
     DraftEventType.HEAD_TURNED: EventTypeValue.LOOK_AWAY_DETECTED,
+    DraftEventType.HEAD_NOD: EventTypeValue.HEAD_NOD_DETECTED,
     DraftEventType.FACE_NOT_DETECTED: EventTypeValue.FACE_NOT_DETECTED,
     DraftEventType.MULTIPLE_FACES: EventTypeValue.MULTIPLE_FACES_DETECTED,
+    DraftEventType.PHONE_DETECTED: EventTypeValue.PHONE_DETECTED,
     DraftEventType.TAB_HIDDEN: EventTypeValue.TAB_HIDDEN,
 }
 
@@ -91,9 +96,15 @@ def is_draft_event_applicable(
     """Check whether a 0.1.0-draft event applies to the target session_type."""
     if draft_event_type == DraftEventType.TAB_HIDDEN or draft_source == DraftEventSource.BROWSER:
         return True
-    if draft_event_type in {DraftEventType.EYES_CLOSED, DraftEventType.MOUTH_OPEN}:
+    if draft_event_type in {
+        DraftEventType.EYES_CLOSED,
+        DraftEventType.MOUTH_OPEN,
+        DraftEventType.HEAD_NOD,
+    }:
         return session_type == SessionType.LEARNING
     if draft_event_type == DraftEventType.MULTIPLE_FACES:
+        return session_type == SessionType.EXAM
+    if draft_event_type == DraftEventType.PHONE_DETECTED:
         return session_type == SessionType.EXAM
     return True
 
@@ -105,7 +116,11 @@ def _resolve_v1_source(
 ) -> EventSourceValue:
     if draft_event_type == DraftEventType.TAB_HIDDEN or draft_source == DraftEventSource.BROWSER:
         return EventSourceValue.BROWSER
-    if draft_event_type in {DraftEventType.EYES_CLOSED, DraftEventType.MOUTH_OPEN}:
+    if draft_event_type in {
+        DraftEventType.EYES_CLOSED,
+        DraftEventType.MOUTH_OPEN,
+        DraftEventType.HEAD_NOD,
+    }:
         if session_type != SessionType.LEARNING:
             raise HTTPException(
                 status_code=422,
@@ -117,6 +132,13 @@ def _resolve_v1_source(
             raise HTTPException(
                 status_code=422,
                 detail="Draft event MULTIPLE_FACES is only applicable to EXAM sessions",
+            )
+        return EventSourceValue.AI_EXAM
+    if draft_event_type == DraftEventType.PHONE_DETECTED:
+        if session_type != SessionType.EXAM:
+            raise HTTPException(
+                status_code=422,
+                detail="Draft event PHONE_DETECTED is only applicable to EXAM sessions",
             )
         return EventSourceValue.AI_EXAM
     # HEAD_TURNED and FACE_NOT_DETECTED are valid in both LEARNING and EXAM.
@@ -154,7 +176,7 @@ def adapt_draft_event_to_v1(
     if parsed_body_session_id is None:
         metadata["draft_session_id"] = draft.session_id
     if draft.evidence is not None:
-        metadata["evidence"] = draft.evidence.model_dump()
+        metadata["evidence"] = draft.evidence.model_dump(exclude_none=True)
 
     return EventIngest(
         event_id=_resolve_event_uuid(draft.event_id),

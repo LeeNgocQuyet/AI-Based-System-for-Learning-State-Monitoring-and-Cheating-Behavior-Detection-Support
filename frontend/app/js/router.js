@@ -3,7 +3,6 @@
  */
 
 import { getCurrentUser } from './auth.js';
-import { stopCurrentCamera } from './camera.js';
 
 const TEACHER_ROUTES = new Set([
   'teacher-home', 'teacher-course', 'teacher-session', 'teacher-student', 'teacher-reports'
@@ -96,12 +95,6 @@ export function navigate(route, params = {}) {
   if (STUDENT_ROUTES.has(route) && user.role !== 'student') {
     import('./ui.js').then(({ toast }) => toast('Khu vực này dành cho sinh viên.'));
     return;
-  }
-
-  // Stop camera when leaving camera-related pages
-  const leavingCamera = !['student-prepare', 'student-live'].includes(route);
-  if (leavingCamera) {
-    stopCurrentCamera();
   }
 
   _currentRoute  = route;

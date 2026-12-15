@@ -145,6 +145,21 @@ CREATE INDEX ix_events_session_severity ON events (session_id, severity);
 CREATE INDEX ix_events_session_reviewed ON events (session_id, is_reviewed);
 CREATE INDEX ix_events_type_occurred ON events (event_type, occurred_at DESC);
 
+-- ----- EVENT EVIDENCE -------------------------------------------------------
+CREATE TABLE event_evidence (
+    evidence_id      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    session_id       UUID NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    event_id         UUID NOT NULL REFERENCES events(event_id) ON DELETE CASCADE,
+    storage_path     VARCHAR(500) NOT NULL,
+    mime_type        VARCHAR(100) NOT NULL,
+    size_bytes       INTEGER NOT NULL,
+    captured_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT ck_event_evidence_size_positive CHECK (size_bytes > 0),
+    CONSTRAINT uq_event_evidence_event UNIQUE (event_id)
+);
+CREATE INDEX ix_event_evidence_session_id ON event_evidence (session_id);
+CREATE INDEX ix_event_evidence_event_id ON event_evidence (event_id);
+
 -- ----- INSTRUCTOR ACCESS ----------------------------------------------------
 -- Explicit allow-list: an instructor can read a session only when a row exists.
 -- Rows are created by trusted provisioning/admin workflow, never by learners.

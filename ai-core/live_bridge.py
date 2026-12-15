@@ -36,8 +36,10 @@ BACKEND_EVENT_MAP: dict[str, tuple[str, frozenset[str]]] = {
     "EYES_CLOSED": ("EYES_CLOSED_LONG", frozenset({"LEARNING"})),
     "MOUTH_OPEN": ("YAWN_DETECTED", frozenset({"LEARNING"})),
     "HEAD_TURNED": ("LOOK_AWAY_DETECTED", frozenset({"LEARNING", "EXAM"})),
+    "HEAD_NOD": ("HEAD_NOD_DETECTED", frozenset({"LEARNING"})),
     "FACE_NOT_DETECTED": ("FACE_NOT_DETECTED", frozenset({"LEARNING", "EXAM"})),
     "MULTIPLE_FACES": ("MULTIPLE_FACES_DETECTED", frozenset({"EXAM"})),
+    "PHONE_DETECTED": ("PHONE_DETECTED", frozenset({"EXAM"})),
 }
 
 SESSION_TYPE_TO_SOURCE: dict[str, str] = {
@@ -190,6 +192,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
     parser.add_argument("--model", type=Path, help="MediaPipe FaceLandmarker .task file (required for video/camera)")
     parser.add_argument("--yunet-model", type=Path, help="Optional YuNet ONNX model for multi-face detection")
+    parser.add_argument(
+        "--object-model",
+        type=Path,
+        default=AI_CORE_DIR / "models" / "yolo11n.onnx",
+        help="YOLO ONNX model for phone detection",
+    )
     parser.add_argument("--raw-output", type=Path, help="Optional new directory to persist AI Core raw-signals logs")
     parser.add_argument("--max-frames", type=int)
     parser.add_argument("--max-faces", type=int, default=2)
@@ -223,6 +231,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             parser.error("--video must point to an existing video file")
     elif not args.signals_in.is_file():
         parser.error("--signals-in must point to an existing raw-signals file")
+    if args.object_model is not None and not args.object_model.is_file():
+        parser.error("--object-model must point to an existing ONNX file")
     return args
 
 
@@ -298,6 +308,8 @@ def run_bridge(args: argparse.Namespace, stop: Event) -> dict[str, int]:
             raw_argv.extend(["--max-faces", str(args.max_faces)])
         if args.yunet_model is not None:
             raw_argv.extend(["--yunet-model", str(args.yunet_model)])
+        if args.object_model is not None:
+            raw_argv.extend(["--object-model", str(args.object_model)])
         if args.blendshapes and args.raw_output is not None:
             raw_argv.append("--blendshapes")
         if args.recover_low_light:

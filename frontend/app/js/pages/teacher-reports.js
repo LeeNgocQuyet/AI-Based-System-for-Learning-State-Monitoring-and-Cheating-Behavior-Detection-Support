@@ -10,7 +10,7 @@ import { esc, badge, btn, formatDate } from '../ui.js';
 export function renderTeacherReports() {
   const user     = getCurrentUser();
   const sessions = getSessions().sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-  const courses  = getCourses(user.id);
+  const courses  = getCourses(user.backendConnected ? undefined : user.id);
 
   const totalStudents = courses.reduce((a, c) => a + c.studentCount, 0);
   const finished      = sessions.filter(s => s.status === 'Đã kết thúc');

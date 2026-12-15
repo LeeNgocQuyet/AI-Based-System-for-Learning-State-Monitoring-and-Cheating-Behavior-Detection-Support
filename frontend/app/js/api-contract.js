@@ -4,7 +4,11 @@
  * to canonical Backend API v1.0.0 enums and payloads.
  */
 
-export const API_BASE_URL = window.EDUFOCUS_API_BASE_URL || 'http://localhost:8000/api/v1';
+const _apiHost = (typeof window !== 'undefined' && window.location && window.location.hostname === '127.0.0.1')
+  ? '127.0.0.1'
+  : 'localhost';
+export const API_BASE_URL = (typeof window !== 'undefined' && window.EDUFOCUS_API_BASE_URL)
+  || `http://${_apiHost}:8000/api/v1`;
 
 export const ROLE_TO_BACKEND = Object.freeze({
   student: 'LEARNER',

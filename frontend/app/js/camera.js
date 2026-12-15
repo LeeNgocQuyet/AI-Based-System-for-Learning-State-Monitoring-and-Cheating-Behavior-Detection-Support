@@ -3,6 +3,18 @@
  */
 
 let _currentStream = null;
+let _persistentVideo = null;
+
+function getPersistentVideo() {
+  if (_persistentVideo) return _persistentVideo;
+  _persistentVideo = document.createElement('video');
+  _persistentVideo.muted = true;
+  _persistentVideo.playsInline = true;
+  _persistentVideo.autoplay = true;
+  _persistentVideo.style.display = 'none';
+  document.body.appendChild(_persistentVideo);
+  return _persistentVideo;
+}
 
 /**
  * Request camera access using getUserMedia.
@@ -18,6 +30,9 @@ export async function requestCamera() {
       audio: false
     });
     _currentStream = stream;
+    const persistentVideo = getPersistentVideo();
+    persistentVideo.srcObject = stream;
+    persistentVideo.play().catch(() => {});
     return stream;
   } catch (err) {
     if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
@@ -45,6 +60,9 @@ export function attachToVideo(stream, videoElement) {
   videoElement.playsInline = true;
   videoElement.autoplay = true;
   videoElement.play().catch(() => {});
+  const persistentVideo = getPersistentVideo();
+  persistentVideo.srcObject = stream;
+  persistentVideo.play().catch(() => {});
 }
 
 /**
@@ -64,6 +82,10 @@ export function stopCurrentCamera() {
   stopCamera(_currentStream);
 }
 
+export function getCurrentCameraStream() {
+  return _currentStream && _currentStream.active ? _currentStream : null;
+}
+
 /**
  * Get the current camera status.
  * @returns {'ready'|'idle'}
@@ -71,6 +93,34 @@ export function stopCurrentCamera() {
 export function getCameraStatus() {
   if (_currentStream && _currentStream.active) return 'ready';
   return 'idle';
+}
+
+/**
+ * Capture the current webcam frame as a JPEG for event evidence.
+ * @param {HTMLVideoElement} videoElement
+ * @returns {Promise<Blob>}
+ */
+export async function captureVideoFrame(videoElement) {
+  if (!videoElement || !videoElement.videoWidth || !videoElement.videoHeight) {
+    throw new Error('Camera frame is not ready');
+  }
+
+  const maxWidth = 960;
+  const scale = Math.min(1, maxWidth / videoElement.videoWidth);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(videoElement.videoWidth * scale);
+  canvas.height = Math.round(videoElement.videoHeight * scale);
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Cannot create evidence canvas');
+
+  context.drawImage(videoElement, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      blob => blob ? resolve(blob) : reject(new Error('Cannot encode evidence image')),
+      'image/jpeg',
+      0.82,
+    );
+  });
 }
 
 // Custom error class for camera errors

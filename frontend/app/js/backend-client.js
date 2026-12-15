@@ -16,9 +16,9 @@ const TOKEN_KEY = 'edufocus-access-token';
 const BACKEND_SESSION_MAP_KEY = 'edufocus-backend-sessions';
 
 export const EVENT_LABELS_VI = Object.freeze({
-  EYES_CLOSED_LONG: 'Nhắm mắt kéo dài',
+  EYES_CLOSED_LONG: 'Dấu hiệu buồn ngủ / nhắm mắt kéo dài',
   YAWN_DETECTED: 'Dấu hiệu mở miệng / ngáp',
-  HEAD_NOD_DETECTED: 'Gật đầu kéo dài',
+  HEAD_NOD_DETECTED: 'Gật đầu / cúi đầu kéo dài',
   LOOK_AWAY_DETECTED: 'Hướng đầu lệch màn hình',
   FACE_NOT_DETECTED: 'Tạm không thấy khuôn mặt',
   MULTIPLE_FACES_DETECTED: 'Nhiều hơn 1 khuôn mặt',
@@ -199,6 +199,74 @@ export async function endBackendSession(backendSessionId) {
   return res.data;
 }
 
+export async function fetchClassSessionsFromBackend() {
+  if (!getAccessToken()) return null;
+  try {
+    const res = await apiRequest('/class-sessions');
+    return (res && res.data) || [];
+  } catch (e) {
+    return null;
+  }
+}
+
+export async function publishClassSessionToBackend(session, teacherName = null) {
+  if (!getAccessToken() || !session) return null;
+  try {
+    const res = await apiRequest('/class-sessions', {
+      method: 'POST',
+      body: {
+        id: session.id,
+        course_id: session.courseId,
+        type: session.type,
+        title: session.title,
+        duration: Number(session.duration) || 90,
+        status: session.status || 'Đang diễn ra',
+        started_at: session.startedAt || new Date().toISOString(),
+        started_label: session.startedLabel || 'Vừa bắt đầu',
+        teacher_name: teacherName,
+      },
+    });
+    return res ? res.data : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+export async function joinClassSessionOnBackend(sessionId, studentId, studentName, backendSessionId = null) {
+  if (!getAccessToken() || !sessionId) return null;
+  const res = await apiRequest(`/class-sessions/${encodeURIComponent(sessionId)}/join`, {
+    method: 'POST',
+    body: {
+      student_id: String(studentId),
+      student_name: studentName || String(studentId),
+      status: 'stable',
+      backend_session_id: backendSessionId || null,
+    },
+  });
+  return res ? res.data : null;
+}
+
+export async function leaveClassSessionOnBackend(sessionId, studentId) {
+  if (!getAccessToken() || !sessionId || !studentId) return null;
+  try {
+    const res = await apiRequest(`/class-sessions/${encodeURIComponent(sessionId)}/leave`, {
+      method: 'POST',
+      body: { student_id: String(studentId) },
+    });
+    return res ? res.data : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+export async function endClassSessionOnBackend(sessionId) {
+  if (!getAccessToken() || !sessionId) return null;
+  const res = await apiRequest(`/class-sessions/${encodeURIComponent(sessionId)}/end`, {
+    method: 'POST',
+  });
+  return res ? res.data : null;
+}
+
 export async function sendBrowserEventToBackend(uiSessionId, uiEventType, durationMs = null, metadata = {}) {
   const token = getAccessToken();
   const backendSessionId = resolveBackendSessionId(uiSessionId);
@@ -223,13 +291,59 @@ export async function fetchTeacherSessions() {
 }
 
 export async function fetchLearnerSessions() {
-  const res = await apiRequest('/sessions?page=1&page_size=50');
+  const res = await apiRequest('/sessions/mine?page=1&page_size=50');
   return (res && res.data) || [];
 }
 
 export async function fetchSessionEvents(backendSessionId) {
   const res = await apiRequest(`/sessions/${encodeURIComponent(backendSessionId)}/events?page=1&page_size=100`);
   return (res && res.data) || [];
+}
+
+export async function uploadEventEvidence(backendSessionId, eventId, imageBlob, retryRefresh = true) {
+  let token = getAccessToken();
+  if (!token) throw new Error('Authentication required');
+
+  const form = new FormData();
+  form.append('file', imageBlob, 'evidence.jpg');
+  const response = await fetch(
+    `${API_BASE_URL}/sessions/${encodeURIComponent(backendSessionId)}/events/${encodeURIComponent(eventId)}/evidence`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      credentials: 'include',
+      body: form,
+    },
+  );
+  if (response.status === 401 && retryRefresh && await tryRefreshAccessToken()) {
+    return uploadEventEvidence(backendSessionId, eventId, imageBlob, false);
+  }
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.detail || `HTTP ${response.status}`);
+  }
+  const result = await response.json();
+  return result.data;
+}
+
+export async function fetchEventEvidence(backendSessionId, evidenceId, retryRefresh = true) {
+  const token = getAccessToken();
+  if (!token) throw new Error('Authentication required');
+  const response = await fetch(
+    `${API_BASE_URL}/sessions/${encodeURIComponent(backendSessionId)}/evidence/${encodeURIComponent(evidenceId)}`,
+    {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'image/jpeg' },
+      credentials: 'include',
+    },
+  );
+  if (response.status === 401 && retryRefresh && await tryRefreshAccessToken()) {
+    return fetchEventEvidence(backendSessionId, evidenceId, false);
+  }
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.detail || `HTTP ${response.status}`);
+  }
+  return response.blob();
 }
 
 export async function markEventReviewed(backendSessionId, eventId, isReviewed = true) {
@@ -243,7 +357,7 @@ export async function markEventReviewed(backendSessionId, eventId, isReviewed = 
   return res ? res.data : null;
 }
 
-export function connectRealtimeSocket(wsUrl, { onReady, onEvent, onAlert, onClose } = {}) {
+export function connectRealtimeSocket(wsUrl, { onReady, onEvent, onAlert, onSessionEnded, onClose } = {}) {
   let ws = null;
   let pingTimer = null;
   let closedByCaller = false;
@@ -269,6 +383,7 @@ export function connectRealtimeSocket(wsUrl, { onReady, onEvent, onAlert, onClos
       if (payload.type === 'connection.ready' && onReady) onReady(payload);
       else if (payload.type === 'event.created' && onEvent) onEvent(payload.data, payload);
       else if (payload.type === 'alert.triggered' && onAlert) onAlert(payload.data, payload);
+      else if (payload.type === 'session.ended' && onSessionEnded) onSessionEnded(payload);
     } catch (e) {}
   });
 

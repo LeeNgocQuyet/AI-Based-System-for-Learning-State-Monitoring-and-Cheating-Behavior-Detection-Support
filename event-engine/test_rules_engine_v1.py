@@ -281,6 +281,22 @@ class TestRulesEngineV1(unittest.TestCase):
         engine.process_raw_signal(make_raw_signal(22, 2200, ear=0.28))
         self.assertAlmostEqual(engine.ear_smoother.value, 0.28, places=4)
 
+    def test_phone_pending_grace_survives_single_missed_frame(self):
+        """Ở chế độ live webcam, 1 frame hụt thoáng qua trong lúc PENDING không làm rơi bộ đếm PHONE_DETECTED."""
+        cfg = EngineConfig.for_live_webcam(inner_lip_mar=True)
+        engine = RulesEngineV1(config=cfg, validate_schemas=True)
+
+        emitted = []
+        # Sequence 0..4 (0ms..1200ms, step 300ms): frame 2 (600ms) hụt phone_detected=False
+        for seq, detected in enumerate((True, True, False, True, True)):
+            sig = make_raw_signal(seq, seq * 300)
+            sig["measurements"]["phone_detected"] = detected
+            sig["measurements"]["phone_confidence"] = 0.85 if detected else None
+            emitted.extend(engine.process_raw_signal(sig))
+
+        phone_events = [ev for ev in emitted if ev["event_type"] == "PHONE_DETECTED"]
+        self.assertEqual(len(phone_events), 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

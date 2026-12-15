@@ -3,14 +3,17 @@
  */
 
 import { renderShell } from './shell.js';
-import { getCourses, getSessions, getActiveSession } from '../data.js';
+import { getCourses, getSessions, getActiveSession, upsertSyncedClassSessions } from '../data.js';
 import { getCurrentUser } from '../auth.js';
 import { esc, badge, btn, initials, formatDate, toast } from '../ui.js';
 import {
   fetchTeacherSessions,
   fetchSessionEvents,
+  fetchClassSessionsFromBackend,
+  endBackendSession,
   markEventReviewed,
   connectTeacherLiveSocket,
+  fetchEventEvidence,
   EVENT_LABELS_VI,
 } from '../backend-client.js';
 
@@ -189,7 +192,7 @@ export function initTeacherHome() {
       }
       const activeApiCount = rows.filter(r => r.status === 'ACTIVE').length;
       const metricEl = document.getElementById('teacher-active-count');
-      if (metricEl && activeApiCount > 0) metricEl.textContent = String(activeApiCount);
+      if (metricEl) metricEl.textContent = String(activeApiCount);
 
       wrap.innerHTML = `
         <div class="table-wrap">
@@ -207,7 +210,12 @@ export function initTeacherHome() {
                   <td>${formatDate(r.started_at)}</td>
                   <td><strong>${r.event_count}</strong></td>
                   <td>${r.high_severity_count > 0 ? badge(String(r.high_severity_count), 'b-red') : '0'}</td>
-                  <td><button type="button" class="link-btn btn-inspect-api-session" data-api-session="${esc(r.session_id)}" data-learner="${esc(r.learner_display_name)}">Xem &amp; duyệt sự kiện →</button></td>
+                  <td style="white-space:nowrap">
+                    <button type="button" class="link-btn btn-inspect-api-session" data-api-session="${esc(r.session_id)}" data-learner="${esc(r.learner_display_name)}">Xem &amp; duyệt sự kiện →</button>
+                    ${r.status !== 'ENDED'
+                      ? `<button type="button" class="btn danger btn-sm btn-end-api-session" style="margin-left:8px" data-api-session="${esc(r.session_id)}">Kết thúc</button>`
+                      : ''}
+                  </td>
                 </tr>
               `).join('')}
             </tbody>
@@ -216,6 +224,20 @@ export function initTeacherHome() {
 
       wrap.querySelectorAll('.btn-inspect-api-session').forEach(b => {
         b.addEventListener('click', () => inspectSessionEvents(b.dataset.apiSession, b.dataset.learner));
+      });
+      wrap.querySelectorAll('.btn-end-api-session').forEach(b => {
+        b.addEventListener('click', async () => {
+          const sid = b.dataset.apiSession;
+          b.disabled = true;
+          try {
+            await endBackendSession(sid);
+            toast('Đã kết thúc phiên giám sát.');
+            await loadBackendSessions();
+          } catch (err) {
+            toast(`Không kết thúc được phiên: ${err.message}`);
+            b.disabled = false;
+          }
+        });
       });
     } catch (err) {
       wrap.innerHTML = `<div class="notice warn"><span>⚠</span><span>Không tải được danh sách phiên Backend: ${esc(err.message)}</span></div>`;
@@ -242,7 +264,7 @@ export function initTeacherHome() {
           <div class="table-wrap">
             <table class="table">
               <thead><tr>
-                <th>Thời điểm</th><th>Sự kiện quan sát</th><th>Nguồn</th><th>Mức ưu tiên</th><th>Trạng thái duyệt</th><th></th>
+                <th>Thời điểm</th><th>Sự kiện quan sát</th><th>Nguồn</th><th>Mức ưu tiên</th><th>Bằng chứng</th><th>Trạng thái duyệt</th><th></th>
               </tr></thead>
               <tbody>
                 ${events.map(ev => `
@@ -251,6 +273,9 @@ export function initTeacherHome() {
                     <td><strong>${esc(EVENT_LABELS_VI[ev.event_type] || ev.event_type)}</strong><div style="font-size:11.5px;color:var(--muted)">${esc(ev.message)}</div></td>
                     <td><code>${esc(ev.source)}</code></td>
                     <td>${badge(ev.severity, ev.severity === 'HIGH' ? 'b-red' : ev.severity === 'MEDIUM' ? 'b-amber' : 'b-blue')}</td>
+                    <td>${ev.metadata?.evidence?.evidence_id
+                      ? `<button type="button" class="link-btn btn-view-evidence" data-evidence-id="${esc(ev.metadata.evidence.evidence_id)}" data-session-id="${esc(backendSessionId)}">Xem ảnh</button>`
+                      : '<span class="muted small">Không có</span>'}</td>
                     <td>${ev.is_reviewed ? badge('Đã xem xét', 'b-green') : badge('Chưa xem', 'b-amber')}</td>
                     <td>
                       <button type="button" class="btn secondary btn-sm btn-toggle-review"
@@ -266,6 +291,13 @@ export function initTeacherHome() {
           </div>
         </div>`;
 
+        drawer.querySelectorAll('.btn-view-evidence').forEach(button => {
+          button.addEventListener('click', () => openEvidenceModal(
+            button.dataset.sessionId,
+            button.dataset.evidenceId,
+          ));
+        });
+
       drawer.querySelectorAll('.btn-toggle-review').forEach(btnEl => {
         btnEl.addEventListener('click', async () => {
           const evId = btnEl.dataset.evId;
@@ -279,6 +311,7 @@ export function initTeacherHome() {
             toast(`Lỗi cập nhật: ${err.message}`);
             btnEl.disabled = false;
           }
+
         });
       });
     } catch (err) {
@@ -286,8 +319,24 @@ export function initTeacherHome() {
     }
   }
 
-  document.getElementById('btn-refresh-backend-sessions')?.addEventListener('click', loadBackendSessions);
+  let active = true;
+  document.getElementById('btn-refresh-backend-sessions')?.addEventListener('click', async () => {
+    await loadBackendSessions();
+    const remote = await fetchClassSessionsFromBackend();
+    if (active && remote && upsertSyncedClassSessions(remote)) {
+      import('../router.js').then(({ navigate }) => {
+        if (active) navigate('teacher-home');
+      });
+    }
+  });
   loadBackendSessions();
+  fetchClassSessionsFromBackend().then(remote => {
+    if (active && remote && upsertSyncedClassSessions(remote)) {
+      import('../router.js').then(({ navigate }) => {
+        if (active) navigate('teacher-home');
+      });
+    }
+  });
 
   const wsBadge = document.getElementById('teacher-ws-badge');
   const disconnectWs = connectTeacherLiveSocket({
@@ -304,13 +353,49 @@ export function initTeacherHome() {
       const label = (ev && (EVENT_LABELS_VI[ev.event_type] || ev.event_type)) || 'Tín hiệu mới';
       toast(`Tín hiệu cần xem xét: ${label}`);
     },
+    onSessionEnded: () => {
+      loadBackendSessions();
+    },
     onClose: () => {
       if (wsBadge) { wsBadge.textContent = 'WS ngắt'; wsBadge.className = 'badge b-amber'; }
     },
   });
 
   window.__edufocus_teacher_cleanup = () => {
+    active = false;
     disconnectWs();
   };
+}
+
+async function openEvidenceModal(sessionId, evidenceId) {
+  const modalRoot = document.getElementById('modal-root');
+  if (!modalRoot) return;
+  modalRoot.innerHTML = `
+    <div class="overlay" id="evidence-overlay">
+      <div class="modal" role="dialog" aria-modal="true" onclick="event.stopPropagation()">
+        <h3>Ảnh bằng chứng</h3>
+        <p>Ảnh webcam được chụp tại thời điểm hệ thống ghi nhận tín hiệu.</p>
+        <div id="evidence-modal-content" style="min-height:180px;display:flex;align-items:center;justify-content:center">Đang tải ảnh…</div>
+        <div class="modal-actions"><button class="btn secondary" id="close-evidence">Đóng</button></div>
+      </div>
+    </div>`;
+  document.getElementById('evidence-overlay')?.addEventListener('click', event => {
+    if (event.target.id === 'evidence-overlay') modalRoot.innerHTML = '';
+  });
+  document.getElementById('close-evidence')?.addEventListener('click', () => {
+    modalRoot.innerHTML = '';
+  });
+
+  try {
+    const blob = await fetchEventEvidence(sessionId, evidenceId);
+    const url = URL.createObjectURL(blob);
+    const content = document.getElementById('evidence-modal-content');
+    if (content) {
+      content.innerHTML = `<img src="${url}" alt="Ảnh bằng chứng webcam" style="max-width:100%;max-height:70vh;border-radius:12px">`;
+    }
+  } catch (err) {
+    const content = document.getElementById('evidence-modal-content');
+    if (content) content.innerHTML = `<div class="notice warn">${esc(err.message)}</div>`;
+  }
 }
 

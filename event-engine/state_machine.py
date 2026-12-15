@@ -88,6 +88,7 @@ class TemporalRuleTracker:
         self.recovery_timer: float = 0.0
         self.cooldown_timer: float = 0.0
         self.missing_timer: float = 0.0
+        self.pending_gap_timer: float = 0.0
         self._cooldown_logged: bool = False
         self._emitted_in_active: bool = False
 
@@ -107,6 +108,7 @@ class TemporalRuleTracker:
         self.recovery_timer = 0.0
         self.cooldown_timer = 0.0
         self.missing_timer = 0.0
+        self.pending_gap_timer = 0.0
         self._cooldown_logged = False
         self._emitted_in_active = False
         self.started_at = None
@@ -155,6 +157,13 @@ class TemporalRuleTracker:
         duration_ms = end_offset_ms - self.start_offset_ms
         event_id = f"evt-{uuid.uuid4().hex[:12]}"
 
+        evidence = {
+            "first_sequence": self.first_sequence,
+            "last_sequence": last_seq,
+        }
+        if self.cfg.event_type == "PHONE_DETECTED":
+            evidence["phone_confidence"] = self.last_metrics.get("phone_confidence")
+
         event_payload: Dict[str, Any] = {
             "schema_version": "0.1.0-draft",
             "schema_status": "DRAFT",
@@ -171,10 +180,7 @@ class TemporalRuleTracker:
             "end_offset_ms": end_offset_ms,
             "duration_ms": duration_ms,
             "severity": None,
-            "evidence": {
-                "first_sequence": self.first_sequence,
-                "last_sequence": last_seq,
-            },
+            "evidence": evidence,
         }
 
         reason_text = (
@@ -283,6 +289,7 @@ class TemporalRuleTracker:
         # 4. Trạng thái PENDING (Chống nhiễu trước khi đủ onset_sec)
         if self.state == RuleState.PENDING:
             if is_violating:
+                self.pending_gap_timer = 0.0
                 self.condition_timer += dt
                 self._record_violation_point(ctx, metrics, observation_desc)
                 if self.condition_timer >= self.cfg.onset_sec:
@@ -293,6 +300,9 @@ class TemporalRuleTracker:
                             ctx, "phát cảnh báo trực tiếp ngay khi chạm ngưỡng kích hoạt"
                         )
             else:
+                self.pending_gap_timer += dt
+                if self.pending_gap_timer <= self.cfg.pending_grace_sec:
+                    return None
                 candidate_ms = int(round(self.condition_timer * 1000))
                 self.reason_logger.log(
                     timestamp=ctx.timestamp,
@@ -389,6 +399,11 @@ class RulesEngineV1:
         self.yaw_smoother = EMASmoother(self.cfg.ema_alpha)
         self.pitch_smoother = EMASmoother(self.cfg.ema_alpha)
         self._missing_single_face_sec: float = 0.0
+        self._nod_last_pitch: Optional[float] = None
+        self._nod_last_direction: Optional[int] = None
+        self._nod_reversals: int = 0
+        self._nod_window_started_ms: Optional[int] = None
+        self._nod_active_until_ms: Optional[int] = None
 
         self.trackers: Dict[str, TemporalRuleTracker] = {
             "eyes_closed": TemporalRuleTracker(
@@ -409,6 +424,12 @@ class RulesEngineV1:
                 self.cfg.landmark_grace_sec,
                 self.cfg.emit_on_onset,
             ),
+            "head_nod": TemporalRuleTracker(
+                self.cfg.head_nod,
+                self.reason_logger,
+                self.cfg.landmark_grace_sec,
+                False,
+            ),
             "face_not_detected": TemporalRuleTracker(
                 self.cfg.face_not_detected,
                 self.reason_logger,
@@ -421,6 +442,12 @@ class RulesEngineV1:
                 self.cfg.landmark_grace_sec,
                 self.cfg.emit_on_onset,
             ),
+            "phone_detected": TemporalRuleTracker(
+                self.cfg.phone_detected,
+                self.reason_logger,
+                self.cfg.landmark_grace_sec,
+                self.cfg.emit_on_onset,
+            ),
         }
 
     def _reset_smoothers(self) -> None:
@@ -428,6 +455,42 @@ class RulesEngineV1:
         self.mar_smoother.reset()
         self.yaw_smoother.reset()
         self.pitch_smoother.reset()
+
+    def _update_head_nod(self, pitch: float, offset_ms: int) -> bool:
+        """Return true after two pitch reversals in a 3-second window."""
+        if self._nod_window_started_ms is None:
+            self._nod_window_started_ms = offset_ms
+        elif offset_ms - self._nod_window_started_ms > 3000:
+            self._nod_last_pitch = None
+            self._nod_last_direction = None
+            self._nod_reversals = 0
+            self._nod_window_started_ms = offset_ms
+
+        if self._nod_last_pitch is None:
+            self._nod_last_pitch = pitch
+            return False
+
+        delta = pitch - self._nod_last_pitch
+        self._nod_last_pitch = pitch
+        if abs(delta) < 1.5:
+            return False
+
+        direction = 1 if delta > 0 else -1
+        if (
+            self._nod_last_direction is not None
+            and direction != self._nod_last_direction
+            and (abs(pitch) >= 12.0 or abs(self._nod_last_pitch) >= 12.0)
+        ):
+            self._nod_reversals += 1
+        self._nod_last_direction = direction
+
+        if self._nod_reversals >= 2:
+            self._nod_reversals = 0
+            self._nod_last_direction = None
+            self._nod_window_started_ms = offset_ms
+            self._nod_active_until_ms = offset_ms + 1200
+            return True
+        return False
 
     @staticmethod
     def _compute_avg_ear(left: Optional[float], right: Optional[float]) -> Optional[float]:
@@ -507,12 +570,37 @@ class RulesEngineV1:
         if ev_multi:
             emitted.append(ev_multi)
 
+        phone_detected = measurements.get("phone_detected")
+        phone_confidence = measurements.get("phone_confidence")
+        if isinstance(phone_detected, bool):
+            ev_phone = self.trackers["phone_detected"].step(
+                dt=dt,
+                ctx=ctx,
+                is_violating=phone_detected,
+                is_recovered=not phone_detected,
+                metrics={
+                    "phone_confidence": phone_confidence,
+                    "phone_detection_threshold": 0.25,
+                },
+                observation_desc=(
+                    f"Phát hiện vật thể giống điện thoại (confidence={phone_confidence})"
+                    if phone_detected
+                    else "Không phát hiện vật thể giống điện thoại"
+                ),
+            )
+            if ev_phone:
+                emitted.append(ev_phone)
+        else:
+            ev_phone = self.trackers["phone_detected"].step(dt, ctx, None, None)
+            if ev_phone:
+                emitted.append(ev_phone)
+
         # 2. Các rule cần landmarks chỉ chạy khi có đúng 1 khuôn mặt
         if face_count != 1:
             self._missing_single_face_sec += dt
             if self._missing_single_face_sec > self.cfg.landmark_grace_sec:
                 self._reset_smoothers()
-            for key in ("eyes_closed", "mouth_open", "head_turned"):
+            for key in ("eyes_closed", "mouth_open", "head_turned", "head_nod"):
                 ev = self.trackers[key].step(dt, ctx, None, None)
                 if ev:
                     emitted.append(ev)
@@ -612,6 +700,40 @@ class RulesEngineV1:
             ev_head = self.trackers["head_turned"].step(dt, ctx, None, None)
             if ev_head:
                 emitted.append(ev_head)
+
+        # HEURISTIC: sustained pitch excursion is a proxy for a head nod/downward
+        # movement. It is not proof of sleep and is intentionally separate from
+        # HEAD_TURNED, which tracks lateral/overall pose deviation.
+        if pitch_s is not None:
+            pitch_rounded = round(pitch_s, 2)
+            nod_candidate = self._update_head_nod(pitch_s, ctx.offset_ms)
+            nod_active = (
+                nod_candidate
+                or (
+                    self._nod_active_until_ms is not None
+                    and ctx.offset_ms <= self._nod_active_until_ms
+                )
+            )
+            ev_nod = self.trackers["head_nod"].step(
+                dt=dt,
+                ctx=ctx,
+                is_violating=nod_active,
+                is_recovered=(not nod_active and abs(pitch_s) < 10.0),
+                metrics={
+                    "pitch_smoothed": pitch_rounded,
+                    "pitch_nod_threshold": 18.0,
+                },
+                observation_desc=(
+                    f"Góc cúi/gật đầu pitch={pitch_rounded}° "
+                    "(vượt ngưỡng dấu hiệu 18°)"
+                ),
+            )
+            if ev_nod:
+                emitted.append(ev_nod)
+        else:
+            ev_nod = self.trackers["head_nod"].step(dt, ctx, None, None)
+            if ev_nod:
+                emitted.append(ev_nod)
 
         return self._validate_outputs(emitted)
 

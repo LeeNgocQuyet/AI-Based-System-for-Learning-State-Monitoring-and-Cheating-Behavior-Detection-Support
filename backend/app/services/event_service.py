@@ -18,9 +18,9 @@ from app.services.session_service import as_utc, get_accessible_session
 
 
 EVENT_MESSAGES: dict[EventType, str] = {
-    EventType.EYES_CLOSED_LONG: "Hệ thống ghi nhận dấu hiệu nhắm mắt kéo dài.",
+    EventType.EYES_CLOSED_LONG: "Hệ thống ghi nhận dấu hiệu buồn ngủ hoặc nhắm mắt kéo dài.",
     EventType.YAWN_DETECTED: "Hệ thống ghi nhận dấu hiệu ngáp.",
-    EventType.HEAD_NOD_DETECTED: "Hệ thống ghi nhận dấu hiệu gật đầu.",
+    EventType.HEAD_NOD_DETECTED: "Hệ thống ghi nhận dấu hiệu gật đầu hoặc cúi đầu kéo dài.",
     EventType.LOOK_AWAY_DETECTED: "Hệ thống ghi nhận dấu hiệu nhìn lệch khỏi màn hình.",
     EventType.FACE_NOT_DETECTED: "Hệ thống tạm thời không phát hiện khuôn mặt trong khung hình.",
     EventType.MULTIPLE_FACES_DETECTED: "Hệ thống phát hiện nhiều hơn một khuôn mặt trong khung hình.",

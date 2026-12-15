@@ -8,8 +8,21 @@ import { getSession, getCourse } from '../data.js';
 import { getCurrentUser } from '../auth.js';
 import { esc, badge, btn, toast } from '../ui.js';
 import { navigate, getParam } from '../router.js';
-import { requestCamera, attachToVideo, stopCurrentCamera, CameraError } from '../camera.js';
-import { createBackendSession, mapUiSessionToBackendId, resolveBackendSessionId } from '../backend-client.js';
+import {
+  requestCamera,
+  attachToVideo,
+  getCurrentCameraStream,
+  stopCurrentCamera,
+  CameraError,
+} from '../camera.js';
+import {
+  createBackendSession,
+  fetchClassSessionsFromBackend,
+  joinClassSessionOnBackend,
+  mapUiSessionToBackendId,
+  resolveBackendSessionId,
+} from '../backend-client.js';
+import { upsertSyncedClassSessions } from '../data.js';
 
 let _stream     = null;
 let _cameraStatus = 'idle'; // 'idle' | 'requesting' | 'ready' | 'denied' | 'unavailable' | 'unsupported'
@@ -150,6 +163,15 @@ export function initStudentPrepare(params = {}) {
   const joinBtn       = document.getElementById('btn-join-session');
   const joinHint      = document.getElementById('join-hint');
   const statusChip    = document.getElementById('camera-status-chip');
+  const backendSessionId = resolveBackendSessionId(sessionId);
+  const existingStream = getCurrentCameraStream();
+
+  if (existingStream && existingStream.active) {
+    _stream = existingStream;
+    _cameraStatus = 'ready';
+    attachToVideo(_stream, videoEl);
+    showState('ready');
+  }
 
   async function startCamera() {
     showState('requesting');
@@ -195,12 +217,18 @@ export function initStudentPrepare(params = {}) {
       if (stepCamera) stepCamera.classList.add('done');
       const stepDesc = document.getElementById('step-camera-desc');
       if (stepDesc) stepDesc.textContent = '✓ Camera đã được kết nối và hoạt động tốt.';
-      // Enable join
+      // Enable join as soon as camera is ready
+      const currentSession = getSession(sessionId);
+      const isClosed = currentSession && currentSession.status !== 'Đang diễn ra';
       if (joinBtn) {
-        joinBtn.disabled = false;
-        joinBtn.style.opacity = '1';
+        joinBtn.disabled = Boolean(isClosed);
+        joinBtn.style.opacity = isClosed ? '0.6' : '1';
       }
-      if (joinHint) joinHint.textContent = 'Camera đã sẵn sàng. Nhấn để tham gia phiên.';
+      if (joinHint) {
+        joinHint.textContent = isClosed
+          ? 'Phiên này đã kết thúc. Không thể tham gia.'
+          : 'Camera đã sẵn sàng. Nhấn để tham gia phiên.';
+      }
     } else {
       videoEl.style.display = 'none';
       statusChip.classList.add('hidden');
@@ -235,35 +263,41 @@ export function initStudentPrepare(params = {}) {
         return;
       }
       const user = getCurrentUser();
-      const s = getSession(sessionId);
-      if (user && user.backendConnected && !resolveBackendSessionId(sessionId)) {
+      if (user && user.backendConnected) {
         joinBtn.disabled = true;
-        joinBtn.textContent = 'Đang khởi tạo phiên Backend…';
+        joinBtn.textContent = 'Đang kết nối phiên…';
         try {
-          const created = await createBackendSession(s ? s.type : 'Phiên học');
-          if (created && created.session_id) {
-            mapUiSessionToBackendId(sessionId, created.session_id);
+          const remote = await fetchClassSessionsFromBackend();
+          if (remote) upsertSyncedClassSessions(remote);
+          const refreshed = getSession(sessionId);
+          if (refreshed && refreshed.status !== 'Đang diễn ra') {
+            toast('Phiên này đã được giảng viên kết thúc.');
+            navigate('student-home');
+            return;
           }
+          let backendId = resolveBackendSessionId(sessionId);
+          if (!backendId) {
+            const created = await createBackendSession(refreshed ? refreshed.type : 'Phiên học');
+            if (created && created.session_id) {
+              backendId = created.session_id;
+              mapUiSessionToBackendId(sessionId, backendId);
+            }
+          }
+          await joinClassSessionOnBackend(sessionId, user.id, user.name, backendId).catch(() => {});
         } catch (err) {
-          toast(`Không tạo được phiên trên Backend (${err.message}); tiếp tục ở chế độ cục bộ.`);
+          toast(`Không kết nối được phiên Backend (${err.message}); tiếp tục ở chế độ cục bộ.`);
         } finally {
           joinBtn.disabled = false;
           joinBtn.textContent = '✓ Tham gia phiên';
         }
       }
       // Store stream reference for student-live page
-      window.__edufocus_camera_stream = _stream;
       navigate('student-live', { sessionId, courseId });
     });
   }
 
-  // Stop camera when navigating away
-  window.__edufocus_prepare_cleanup = () => {
-    if (_stream && _cameraStatus !== 'ready') {
-      _stream.getTracks().forEach(t => t.stop());
-      _stream = null;
-    }
-  };
+  // Camera is session-scoped and remains active across page navigation.
+  window.__edufocus_prepare_cleanup = () => {};
 }
 
 // Spin animation is defined in index.html / pages.css

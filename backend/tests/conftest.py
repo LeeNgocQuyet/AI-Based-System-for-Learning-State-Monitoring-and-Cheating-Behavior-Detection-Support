@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 os.environ.setdefault("JWT_SECRET", "pytest-only-secret-keep-this-out-of-production-123456789")
 os.environ.setdefault("DATABASE_URL", "sqlite:///./test-placeholder.db")
+os.environ.setdefault("ENABLE_PHONE_DETECTION", "false")
+os.environ.setdefault("AUTO_GRANT_DEMO_INSTRUCTORS", "false")
 
 import pytest
 from fastapi.testclient import TestClient

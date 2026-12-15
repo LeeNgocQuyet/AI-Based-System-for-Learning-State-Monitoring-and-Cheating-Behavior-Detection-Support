@@ -5,12 +5,15 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.v1.class_sessions import is_linked_to_class_session
 from app.core.dependencies import get_principal, require_learner
 from app.db.session import get_db
-from app.models import LearningSession, User
-from app.models.enums import SessionStatus, SessionType
+from app.models import InstructorSessionAccess, LearningSession, User
+from app.models.enums import SessionStatus, SessionType, UserRole
+from app.realtime.manager import connection_manager
 from app.schemas.session import (
     SessionCreate, SessionListOut, SessionOut, SessionReportResponse, SessionResponse,
     SessionStatusUpdate,
@@ -77,17 +80,54 @@ def get_session(
     return {"data": to_session_out(entity)}
 
 
+async def _broadcast_session_ended(db: Session, entity: LearningSession, ended_by: str) -> None:
+    payload = {
+        "type": "session.ended",
+        "session_id": str(entity.session_id),
+        "ended_by": ended_by,
+        "status": "ENDED",
+    }
+    await connection_manager.broadcast_session(entity.session_id, payload)
+    instructor_ids = set(
+        db.scalars(
+            select(InstructorSessionAccess.instructor_id).where(
+                InstructorSessionAccess.session_id == entity.session_id
+            )
+        ).all()
+    )
+    await connection_manager.broadcast_teachers(instructor_ids, payload)
+
+
+def _authorize_end_session(entity: LearningSession, principal: User | ServicePrincipal) -> User:
+    if isinstance(principal, ServicePrincipal):
+        raise HTTPException(status_code=403, detail="Service tokens cannot end sessions")
+    if principal.role == UserRole.INSTRUCTOR:
+        return principal
+    if entity.session_type == SessionType.EXAM:
+        raise HTTPException(status_code=403, detail="Chỉ giảng viên mới có quyền kết thúc phiên thi.")
+    if is_linked_to_class_session(entity.session_id):
+        raise HTTPException(status_code=403, detail="Chỉ giảng viên mới có quyền kết thúc phiên học của lớp.")
+    return principal
+
+
 @router.patch("/{session_id}/status", response_model=SessionResponse, summary="Pause, resume, or end a session")
-def patch_session_status(
+async def patch_session_status(
     session_id: UUID,
     payload: SessionStatusUpdate,
-    learner: Annotated[User, Depends(require_learner)],
+    principal: Annotated[User | ServicePrincipal, Depends(get_principal)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    entity = db.get(LearningSession, session_id)
-    if entity is None or entity.learner_id != learner.user_id:
-        raise HTTPException(status_code=404, detail="Session not found")
-    updated = update_session_status(db, entity, SessionStatus(payload.status.value))
+    entity = get_accessible_session(db, session_id, principal)
+    target = SessionStatus(payload.status.value)
+    if target == SessionStatus.ENDED:
+        actor = _authorize_end_session(entity, principal)
+        updated = update_session_status(db, entity, target)
+        await _broadcast_session_ended(db, updated, actor.role.value)
+        return {"data": to_session_out(updated)}
+
+    if not isinstance(principal, User) or principal.role != UserRole.LEARNER or entity.learner_id != principal.user_id:
+        raise HTTPException(status_code=403, detail="Only the session learner can pause or resume a session")
+    updated = update_session_status(db, entity, target)
     return {"data": to_session_out(updated)}
 
 
@@ -105,15 +145,15 @@ def start_session(
 
 
 @router.post("/{session_id}/end", response_model=SessionResponse, summary="End a session")
-def end_session(
+async def end_session(
     session_id: UUID,
-    learner: Annotated[User, Depends(require_learner)],
+    principal: Annotated[User | ServicePrincipal, Depends(get_principal)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    entity = db.get(LearningSession, session_id)
-    if entity is None or entity.learner_id != learner.user_id:
-        raise HTTPException(status_code=404, detail="Session not found")
+    entity = get_accessible_session(db, session_id, principal)
+    actor = _authorize_end_session(entity, principal)
     updated = update_session_status(db, entity, SessionStatus.ENDED)
+    await _broadcast_session_ended(db, updated, actor.role.value)
     return {"data": to_session_out(updated)}
 
 

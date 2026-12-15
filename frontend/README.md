@@ -13,8 +13,7 @@ Giao diện web SPA (Single Page Application) cho hệ thống **EduFocus** — 
 npx serve frontend/app
 
 # Hoặc dùng Python 3
-cd frontend/app
-python -m http.server 8080
+python frontend/serve.py
 
 # Hoặc dùng Node.js http-server
 npx http-server frontend/app -p 8080
