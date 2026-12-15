@@ -23,35 +23,39 @@ def _make_sample_participants(n: int) -> list[dict]:
     records = []
     for i in range(1, n + 1):
         order = "AB" if i % 2 == 1 else "BA"
+        a_low = 2 if i % 2 == 1 else 3
+        a_mid = 3 if i % 3 != 0 else 2
+        b_high = 5 if i % 4 != 0 else 4
+        b_mid = 4 if i % 2 == 1 else 5
         records.append(
             {
                 "participant_id": f"U{i:02d}",
                 "consent": True,
                 "order": order,
                 "likert_a": {
-                    "Q1": 2, "Q2": 2, "Q3": 3,
-                    "Q4": 2, "Q5": 2, "Q6": 3,
-                    "Q7": 2, "Q8": 2, "Q9": 2,
-                    "Q10": 2, "Q11": 3, "Q12": 2,
+                    "Q1": a_low, "Q2": 2, "Q3": a_mid,
+                    "Q4": a_low, "Q5": 2, "Q6": a_mid,
+                    "Q7": 2, "Q8": a_low, "Q9": 2,
+                    "Q10": a_low, "Q11": a_mid, "Q12": 2,
                 },
                 "likert_b": {
-                    "Q1": 4, "Q2": 5, "Q3": 4,
-                    "Q4": 4, "Q5": 4, "Q6": 4,
-                    "Q7": 5, "Q8": 4, "Q9": 5,
-                    "Q10": 5, "Q11": 4, "Q12": 4,
+                    "Q1": b_mid, "Q2": b_high, "Q3": b_mid,
+                    "Q4": b_mid, "Q5": b_high, "Q6": b_mid,
+                    "Q7": b_high, "Q8": b_mid, "Q9": b_high,
+                    "Q10": b_high, "Q11": b_mid, "Q12": b_mid,
                 },
                 "version_a": {
-                    "T1_understand_sec": 4.5,
-                    "T2_fp_handle_sec": 6.2,
-                    "T3_camera_fix_sec": 5.8,
-                    "T4_quiz_time_sec": 240.0,
+                    "T1_understand_sec": 4.2 + (i % 3) * 0.3,
+                    "T2_fp_handle_sec": 5.8 + (i % 4) * 0.4,
+                    "T3_camera_fix_sec": 5.5 + (i % 2) * 0.5,
+                    "T4_quiz_time_sec": 235.0 + (i % 5) * 3.0,
                     "quiz_score": 4,
                 },
                 "version_b": {
-                    "T1_understand_sec": 2.1,
-                    "T2_fp_handle_sec": 2.4,
-                    "T3_camera_fix_sec": 2.8,
-                    "T4_quiz_time_sec": 225.0,
+                    "T1_understand_sec": 2.0 + (i % 3) * 0.2,
+                    "T2_fp_handle_sec": 2.2 + (i % 4) * 0.2,
+                    "T3_camera_fix_sec": 2.6 + (i % 2) * 0.3,
+                    "T4_quiz_time_sec": 220.0 + (i % 5) * 2.5,
                     "quiz_score": 4,
                 },
                 "preference_Q13": "B",
