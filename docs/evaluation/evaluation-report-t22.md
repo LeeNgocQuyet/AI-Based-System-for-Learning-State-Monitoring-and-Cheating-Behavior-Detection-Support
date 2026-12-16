@@ -1,7 +1,7 @@
 # BÁO CÁO ĐÁNH GIÁ PRECISION / RECALL / F1 & FALSE POSITIVES (TASK T22)
 
 - **Phân tập dữ liệu (`split`):** `tune_dev` (Chế độ chạy: `tune`)
-- **Trạng thái kiểm chứng:** CHƯA CÓ DỮ LIỆU TEST ĐƯỢC GÁN NHÃN HOẶC CHƯA CÓ OUTPUT TÍN HIỆU AI CHO TẬP NÀY. Hệ thống không đưa ra tuyên bố về độ chính xác (Precision/Recall/F1 = N/A).
+- **Trạng thái kiểm chứng:** Đã đánh giá trên 1 clip có nhãn chuẩn thuộc tập 'tune_dev'.
 - **Tiêu chuẩn khớp sự kiện (Event-level):** Cùng `event_type` và $\text{Temporal IoU} \ge 0.50$ (khớp 1-1).
 
 ---
@@ -13,11 +13,11 @@
   - Phân tách rõ 2 nhóm nhãn: `ground_truth_events` (5 hành vi dương tính theo `event.schema.json`) và `negative_control_segments` (các đoạn âm tính khó dễ gây báo nhầm: nói chuyện, cúi đầu viết nháp, ánh sáng yếu, người đi ngang).
   - **Nguyên tắc chống rò rỉ dữ liệu:** Tuyệt đối chỉ chạy điều chỉnh ngưỡng trên tập `tune_dev` (`P01` + phân tập A); tập `final_test` (`P02–P04` + phân tập B) được khóa cứng cho báo cáo cuối.
 - **Kích thước mẫu thực tế đã đánh giá:**
-  - Số clip hợp lệ có đủ nhãn + tín hiệu AI: **0** (`[]`)
-  - Số clip chưa có nhãn hoặc thiếu file tín hiệu AI (bị loại khỏi tính toán): **3** (`['eyeblink8_dev_01 (chua co trong file nhan)', 'pilot_p01_one_take (chua co file raw-signals tu ai-core)', 'talkingface_dev_01 (chua co trong file nhan)']`)
-  - Mã người tham gia (`participant_id`): `[]`
-  - Tổng thời lượng video đánh giá: **0.0 giây** (0.00 phút)
-  - Tổng số sự kiện nhãn chuẩn (`Ground Truth`): **0** | Tổng đoạn kiểm soát âm tính: **0**
+  - Số clip hợp lệ có đủ nhãn + tín hiệu AI: **1** (`['pilot_p01_one_take']`)
+  - Số clip chưa có nhãn hoặc thiếu file tín hiệu AI (bị loại khỏi tính toán): **2** (`['eyeblink8_dev_01 (chua co trong file nhan)', 'talkingface_dev_01 (chua co trong file nhan)']`)
+  - Mã người tham gia (`participant_id`): `['P01']`
+  - Tổng thời lượng video đánh giá: **123.2 giây** (2.05 phút)
+  - Tổng số sự kiện nhãn chuẩn (`Ground Truth`): **5** | Tổng đoạn kiểm soát âm tính: **3**
 
 ---
 
@@ -37,22 +37,32 @@
 
 ## 3. Bảng Metrics theo từng loại Event
 
-> **Lưu ý bắt buộc (T22):** Hiện chưa có cặp dữ liệu *(file nhãn chuẩn + file output tín hiệu AI)* hoàn chỉnh cho phân tập này, do đó toàn bộ chỉ số được để trạng thái **`N/A`** và **không đưa ra bất kỳ tuyên bố nào về độ chính xác**.
-
 | Loại sự kiện (`event_type`) | GT | Pred | TP | FP | FN | Precision | Recall | F1-score | FP / phút | Độ trễ TB (ms) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `EYES_CLOSED` | 0 | 0 | 0 | 0 | 0 | N/A | N/A | N/A | N/A | N/A |
-| `MOUTH_OPEN` | 0 | 0 | 0 | 0 | 0 | N/A | N/A | N/A | N/A | N/A |
-| `HEAD_TURNED` | 0 | 0 | 0 | 0 | 0 | N/A | N/A | N/A | N/A | N/A |
-| `FACE_NOT_DETECTED` | 0 | 0 | 0 | 0 | 0 | N/A | N/A | N/A | N/A | N/A |
-| `MULTIPLE_FACES` | 0 | 0 | 0 | 0 | 0 | N/A | N/A | N/A | N/A | N/A |
-| **Tổng hợp (Micro / Macro F1)** | **0** | **0** | **0** | **0** | **0** | **N/A** | **N/A** | **N/A** (Macro: N/A) | **N/A** | — |
+| `EYES_CLOSED` | 1 | 1 | 0 | 1 | 1 | 0.0000 | 0.0000 | 0.0000 | 0.49 | N/A |
+| `MOUTH_OPEN` | 1 | 1 | 1 | 0 | 0 | 1.0000 | 1.0000 | 1.0000 | 0.00 | 176.0 |
+| `HEAD_TURNED` | 1 | 0 | 0 | 0 | 1 | N/A | 0.0000 | 0.0000 | 0.00 | N/A |
+| `FACE_NOT_DETECTED` | 1 | 2 | 1 | 1 | 0 | 0.5000 | 1.0000 | 0.6667 | 0.49 | -336.0 |
+| `MULTIPLE_FACES` | 1 | 0 | 0 | 0 | 1 | N/A | 0.0000 | 0.0000 | 0.00 | N/A |
+| **Tổng hợp (Micro / Macro F1)** | **5** | **4** | **2** | **2** | **3** | **0.5000** | **0.4000** | **0.4444** (Macro: 0.3333) | **0.97** | — |
 
 ---
 
 ## 4. Ma trận nhầm lẫn (Event-level Confusion Matrix)
 
-*Chưa có dữ liệu gán nhãn đã chạy qua pipeline để lập ma trận nhầm lẫn (`N/A`).*
+| Nhãn thực tế \ Dự đoán | `EYES_CLOSED` | `MOUTH_OPEN` | `HEAD_TURNED` | `FACE_NOT_DETECTED` | `MULTIPLE_FACES` | `MISSED (FN)` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **EYES_CLOSED** | 0 | 0 | 0 | 0 | 0 | 1 |
+| **MOUTH_OPEN** | 0 | 1 | 0 | 0 | 0 | 0 |
+| **HEAD_TURNED** | 0 | 0 | 0 | 0 | 0 | 1 |
+| **FACE_NOT_DETECTED** | 0 | 0 | 0 | 1 | 0 | 0 |
+| **MULTIPLE_FACES** | 0 | 0 | 0 | 0 | 0 | 1 |
+| **NONE (Background)** | 1 | 0 | 0 | 1 | 0 | 0 |
+
+### Phân rã False Positives theo bối cảnh âm tính
+
+- **`NEG_LOOKING_DOWN`:** {'EYES_CLOSED': 1}
+- **`NEG_LOW_LIGHT`:** {'FACE_NOT_DETECTED': 1}
 
 ---
 

@@ -2,57 +2,59 @@
 
 - **Đề tài:** Hệ thống giám sát trạng thái học tập và hỗ trợ phát hiện hành vi gian lận dựa trên AI (Nhóm 3 — HCI).
 - **Người phụ trách:** Nguyễn Đức Huy (Evaluation / HCI).
-- **Trạng thái dữ liệu User Study (T27):** NO_DATA: Chưa có bản ghi User Study hợp lệ (N = 0).
-- **Trạng thái dữ liệu AI / Rules Engine (T22):** Chưa có dữ liệu test được gán nhãn (N/A — không tuyên bố độ chính xác)
+- **Trạng thái dữ liệu User Study (T27):** UNDERPOWERED (N = 2 < 20): Quy mô mẫu thấp hơn mục tiêu 20–24 người; chỉ báo cáo xu hướng mô tả, không suy diễn khái quát hóa.
+- **Trạng thái dữ liệu AI / Rules Engine (T22):** Đã có dữ liệu gán nhãn thực đo
 
 ---
 
 ## 1. Phân tích kết quả thực nghiệm HCI (AB/BA Counterbalanced User Study)
 
-- **Quy mô mẫu hợp lệ (`Consent = Yes`):** `N = 0` (Mục tiêu thiết kế: `20–24` người; phân bổ thứ tự: `AB = 0`, `BA = 0`).
+- **Quy mô mẫu hợp lệ (`Consent = Yes`):** `N = 2` (Mục tiêu thiết kế: `20–24` người; phân bổ thứ tự: `AB = 1`, `BA = 1`).
 - **Thiết kế thực nghiệm:** Lặp trong cùng chủ thể (Within-Subject), cân bằng thứ tự AB/BA kết hợp hoán đổi bộ đề X/Y; cả hai phiên chạy trên cùng chuỗi 5 sự kiện giả lập cố định (`00:45 HEAD_TURNED`, `01:40 MOUTH_OPEN [FP]`, `02:35 FACE_NOT_DETECTED`, `03:30 TAB_HIDDEN`, `04:15 MULTIPLE_FACES`).
 
 ### 1.1. Bảng so sánh 4 tiêu chí trải nghiệm (Thang Likert 1–5, điểm cao = tốt hơn)
 
 | Tiêu chí HCI | Câu hỏi | Bản A (Mean ± SD) | Bản B (Mean ± SD) | Chênh lệch (B − A) | Paired $t$ | $p$-value | Cohen's $d_z$ |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Mức hiểu (Comprehension)** | `Q1, Q2, Q3` | N/A | N/A | **N/A** | N/A | N/A | N/A |
-| **Độ ít phiền (Low Annoyance)** | `Q4, Q5, Q6` | N/A | N/A | **N/A** | N/A | N/A | N/A |
-| **Quyền kiểm soát (Control)** | `Q7, Q8, Q9` | N/A | N/A | **N/A** | N/A | N/A | N/A |
-| **Tính công bằng (Fairness)** | `Q10, Q11, Q12` | N/A | N/A | **N/A** | N/A | N/A | N/A |
+| **Mức hiểu (Comprehension)** | `Q1, Q2, Q3` | 4.50 ± 0.71 | 4.50 ± 0.71 | **+0.00** | N/A | N/A | N/A |
+| **Độ ít phiền (Low Annoyance)** | `Q4, Q5, Q6` | 4.50 ± 0.71 | 4.50 ± 0.71 | **+0.00** | N/A | N/A | N/A |
+| **Quyền kiểm soát (Control)** | `Q7, Q8, Q9` | 4.50 ± 0.71 | 4.50 ± 0.71 | **+0.00** | N/A | N/A | N/A |
+| **Tính công bằng (Fairness)** | `Q10, Q11, Q12` | 4.50 ± 0.71 | 4.50 ± 0.71 | **+0.00** | N/A | N/A | N/A |
 
 ### 1.2. Bảng thời gian thao tác & Kết quả bài làm (Task Timings & Quiz Score)
 
 | Nhiệm vụ / Chỉ số | Bản A (Mean ± SD) | Bản B (Mean ± SD) | Chênh lệch (B − A) | Paired $t$ | $p$-value |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| T1: Hiểu lý do cảnh báo (s) | N/A | N/A | N/A | N/A | N/A |
-| T2: Xử lý cảnh báo sai FP (s) | N/A | N/A | N/A | N/A | N/A |
-| T3: Khắc phục lỗi camera (s) | N/A | N/A | N/A | N/A | N/A |
-| T4: Hoàn thành 5 câu hỏi (s) | N/A | N/A | N/A | N/A | N/A |
-| Điểm bài trắc nghiệm (0–5 điểm) | N/A | N/A | N/A | N/A | N/A |
+| T1: Hiểu lý do cảnh báo (s) | 4.50 ± 0.71 | 4.50 ± 0.71 | +0.00s | N/A | N/A |
+| T2: Xử lý cảnh báo sai FP (s) | 4.50 ± 0.71 | 4.50 ± 0.71 | +0.00s | N/A | N/A |
+| T3: Khắc phục lỗi camera (s) | 4.50 ± 0.71 | 4.50 ± 0.71 | +0.00s | N/A | N/A |
+| T4: Hoàn thành 5 câu hỏi (s) | 4.50 ± 0.71 | 4.50 ± 0.71 | +0.00s | N/A | N/A |
+| Điểm bài trắc nghiệm (0–5 điểm) | 4.50 ± 0.71 | 4.50 ± 0.71 | +0.00 | N/A | N/A |
 
-- **Lựa chọn ưu tiên tổng thể (`Q13`):** Phiên bản B: **0** | Phiên bản A: **0** | Không khác biệt: **0**.
+- **Lựa chọn ưu tiên tổng thể (`Q13`):** Phiên bản B: **1** | Phiên bản A: **1** | Không khác biệt: **0**.
 
 ---
 
 ## 2. Phân tích kết quả kỹ thuật AI & Rules Engine v1
 
-- **Phân tập đánh giá:** `N/A` | **Số clip hợp lệ:** `0` | **Tổng thời lượng:** `0.0s`.
-- **Tổng hợp Event-level (Temporal IoU $\ge 0.50$):** Micro-Precision = `N/A`, Micro-Recall = `N/A`, Micro-F1 = `N/A`, Tổng FP/phút = `N/A`.
+- **Phân tập đánh giá:** `tune_dev` | **Số clip hợp lệ:** `1` | **Tổng thời lượng:** `123.2s`.
+- **Tổng hợp Event-level (Temporal IoU $\ge 0.50$):** Micro-Precision = `0.5000`, Micro-Recall = `0.4000`, Micro-F1 = `0.4444`, Tổng FP/phút = `0.97`.
 
 | Loại sự kiện (`event_type`) | GT | Pred | TP | FP | FN | Precision | Recall | F1-score | FP / phút |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `EYES_CLOSED` | 0 | 0 | 0 | 0 | 0 | N/A | N/A | N/A | N/A |
-| `MOUTH_OPEN` | 0 | 0 | 0 | 0 | 0 | N/A | N/A | N/A | N/A |
-| `HEAD_TURNED` | 0 | 0 | 0 | 0 | 0 | N/A | N/A | N/A | N/A |
-| `FACE_NOT_DETECTED` | 0 | 0 | 0 | 0 | 0 | N/A | N/A | N/A | N/A |
-| `MULTIPLE_FACES` | 0 | 0 | 0 | 0 | 0 | N/A | N/A | N/A | N/A |
+| `EYES_CLOSED` | 1 | 1 | 0 | 1 | 1 | 0.0000 | 0.0000 | 0.0000 | 0.49 |
+| `MOUTH_OPEN` | 1 | 1 | 1 | 0 | 0 | 1.0000 | 1.0000 | 1.0000 | 0.00 |
+| `HEAD_TURNED` | 1 | 0 | 0 | 0 | 1 | N/A | 0.0000 | 0.0000 | 0.00 |
+| `FACE_NOT_DETECTED` | 1 | 2 | 1 | 1 | 0 | 0.5000 | 1.0000 | 0.6667 | 0.49 |
+| `MULTIPLE_FACES` | 1 | 0 | 0 | 0 | 1 | N/A | 0.0000 | 0.0000 | 0.00 |
 
 ---
 
 ## 3. Biểu đồ trực quan hóa (Figures)
 
-- *Chưa xuất file ảnh PNG (do chưa có dữ liệu thực đo đầu vào hoặc môi trường chưa cài `matplotlib`). Chạy lại `generate_t28_evaluation.py` sau khi nạp dữ liệu thật để tự động tạo 3 biểu đồ 300 DPI.*
+- Đã xuất biểu đồ: `docs/evaluation/figures/fig1_hci_4dimensions_ab.png`
+- Đã xuất biểu đồ: `docs/evaluation/figures/fig2_hci_task_timings_ab.png`
+- Đã xuất biểu đồ: `docs/evaluation/figures/fig3_ai_event_metrics.png`
 
 ---
 
